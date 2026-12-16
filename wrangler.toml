@@ -1,0 +1,16 @@
+name = "fluttershy-buddy-worker"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["Room"]
+
+# Do NOT put FRIEND_KEY / OWNER_TOKEN here as [vars] — this file gets
+# committed to GitHub. Set them instead in the Cloudflare dashboard:
+# Worker -> Settings -> Variables and Secrets -> mark them "Encrypted".
+# The Worker reads them from `env` at runtime either way.
