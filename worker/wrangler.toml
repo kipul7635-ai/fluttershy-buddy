@@ -8,7 +8,7 @@ class_name = "Room"
 
 [[migrations]]
 tag = "v1"
-new_classes = ["Room"]
+new_sqlite_classes = ["Room"]
 
 # Do NOT put FRIEND_KEY / OWNER_TOKEN here as [vars] — this file gets
 # committed to GitHub. Set them instead in the Cloudflare dashboard:
