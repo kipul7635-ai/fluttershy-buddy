@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Fluttershy Console</title>
+<style>
+  :root {
+    --bg: #1a1a1f;
+    --panel: #24242c;
+    --accent: #f2c14e;
+    --text: #eee;
+    --muted: #888;
+    --ok: #6fcf6f;
+    --bad: #e06666;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.4 system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+  h1 { font-size: 18px; margin: 0 0 16px; }
+  .panel {
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 16px;
+    width: 100%;
+    max-width: 360px;
+    margin-bottom: 16px;
+  }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background: #14141a;
+    color: var(--text);
+    font: inherit;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border: none;
+    border-radius: 6px;
+  }
+  #connectBtn {
+    width: 100%;
+    margin-top: 12px;
+    padding: 10px;
+    background: var(--accent);
+    color: #1a1a1f;
+    font-weight: 600;
+  }
+  #connectBtn:disabled { opacity: 0.5; cursor: default; }
+  .status-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); }
+  .dot.bad { background: var(--bad); }
+
+  .pad {
+    display: grid;
+    grid-template-columns: 64px 64px 64px;
+    grid-template-rows: 64px 64px;
+    gap: 8px;
+    justify-content: center;
+  }
+  .pad button {
+    background: #333;
+    color: var(--text);
+    font-size: 22px;
+  }
+  .pad button:active { background: var(--accent); color: #1a1a1f; }
+  #up { grid-column: 2; grid-row: 1; }
+  #left { grid-column: 1; grid-row: 2; }
+  #down { grid-column: 2; grid-row: 2; }
+  #right { grid-column: 3; grid-row: 2; }
+
+  #pointBtn {
+    display: block;
+    margin: 14px auto 0;
+    padding: 10px 24px;
+    background: #333;
+    color: var(--text);
+  }
+  #pointBtn:active { background: var(--accent); color: #1a1a1f; }
+  #pointBtn:disabled { opacity: 0.4; cursor: default; }
+
+  #stateLabel { font-weight: 600; color: var(--accent); }
+</style>
+</head>
+<body>
+  <h1>🦋 Fluttershy Console</h1>
+
+  <div class="panel" id="connectPanel">
+    <label for="workerUrl">Worker URL</label>
+    <input id="workerUrl" placeholder="https://fluttershy-buddy-worker.yoursubdomain.workers.dev" />
+
+    <label for="ownerToken">Owner token</label>
+    <input id="ownerToken" type="password" placeholder="your owner token" />
+
+    <button id="connectBtn">Connect</button>
+
+    <div class="status-row"><span class="dot" id="wsDot"></span><span id="wsStatus">Not connected</span></div>
+    <div class="status-row"><span class="dot" id="friendDot"></span><span id="friendStatus">Friend: unknown</span></div>
+    <div class="status-row">State: <span id="stateLabel">—</span></div>
+  </div>
+
+  <div class="panel">
+    <div class="pad">
+      <button id="up">↑</button>
+      <button id="left">←</button>
+      <button id="down">↓</button>
+      <button id="right">→</button>
+    </div>
+    <button id="pointBtn" disabled>Point</button>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const workerUrlInput = $('workerUrl');
+const ownerTokenInput = $('ownerToken');
+const connectBtn = $('connectBtn');
+const wsDot = $('wsDot');
+const wsStatus = $('wsStatus');
+const friendDot = $('friendDot');
+const friendStatus = $('friendStatus');
+const stateLabel = $('stateLabel');
+const pointBtn = $('pointBtn');
+
+workerUrlInput.value = localStorage.getItem('fluttershy_worker_url') || '';
+ownerTokenInput.value = localStorage.getItem('fluttershy_owner_token') || '';
+
+let ws = null;
+let connected = false;
+
+function setWsStatus(text, cls) {
+  wsStatus.textContent = text;
+  wsDot.className = 'dot' + (cls ? ' ' + cls : '');
+}
+function setFriendStatus(text, cls) {
+  friendStatus.textContent = text;
+  friendDot.className = 'dot' + (cls ? ' ' + cls : '');
+  pointBtn.disabled = cls !== 'ok';
+}
+
+function toWsUrl(base) {
+  let url = base.trim().replace(/\/$/, '');
+  url = url.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+  if (!/^wss?:\/\//.test(url)) url = 'wss://' + url;
+  return url;
+}
+
+connectBtn.addEventListener('click', () => {
+  if (connected) {
+    ws?.close();
+    return;
+  }
+  const base = workerUrlInput.value;
+  const token = ownerTokenInput.value;
+  if (!base || !token) {
+    setWsStatus('Enter a Worker URL and token first', 'bad');
+    return;
+  }
+  localStorage.setItem('fluttershy_worker_url', base);
+  localStorage.setItem('fluttershy_owner_token', token);
+
+  const url = `${toWsUrl(base)}/connect/owner?token=${encodeURIComponent(token)}`;
+  setWsStatus('Connecting…');
+  ws = new WebSocket(url);
+
+  ws.onopen = () => {
+    connected = true;
+    connectBtn.textContent = 'Disconnect';
+    setWsStatus('Connected', 'ok');
+    setFriendStatus('Friend: not yet connected');
+  };
+  ws.onclose = (e) => {
+    connected = false;
+    connectBtn.textContent = 'Connect';
+    setWsStatus(e.code === 1006 ? 'Connection failed (check URL/token)' : 'Disconnected', 'bad');
+    setFriendStatus('Friend: unknown');
+    ws = null;
+  };
+  ws.onerror = () => setWsStatus('Connection error', 'bad');
+  ws.onmessage = (event) => {
+    let msg;
+    try { msg = JSON.parse(event.data); } catch (e) { return; }
+    if (msg.type === 'peer-connected' && msg.role === 'friend') {
+      setFriendStatus('Friend: connected', 'ok');
+    } else if (msg.type === 'peer-disconnected' && msg.role === 'friend') {
+      setFriendStatus('Friend: disconnected', 'bad');
+      stateLabel.textContent = '—';
+    } else if (msg.type === 'state') {
+      stateLabel.textContent = msg.state;
+    }
+  };
+});
+
+function send(payload) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+// Press-and-hold controls: mouse + touch, with safety releases so a
+// stuck button can't leave her walking/flying forever if the pointer
+// drags off the button or the window loses focus mid-press.
+function bindHold(el, axis, dir) {
+  const start = (e) => { e.preventDefault(); send({ type: 'moveStart', axis, dir }); };
+  const stop = (e) => { e.preventDefault(); send({ type: 'moveStop', axis }); };
+  el.addEventListener('mousedown', start);
+  el.addEventListener('mouseup', stop);
+  el.addEventListener('mouseleave', stop);
+  el.addEventListener('touchstart', start, { passive: false });
+  el.addEventListener('touchend', stop);
+  el.addEventListener('touchcancel', stop);
+}
+
+bindHold($('left'), 'x', -1);
+bindHold($('right'), 'x', 1);
+bindHold($('up'), 'y', 1);
+bindHold($('down'), 'y', -1);
+
+pointBtn.addEventListener('click', () => send({ type: 'point' }));
+
+window.addEventListener('blur', () => {
+  // safety: release both axes if the browser tab/window loses focus
+  // mid-hold (e.g. alt-tabbing away) so she doesn't get stuck moving.
+  send({ type: 'moveStop', axis: 'x' });
+  send({ type: 'moveStop', axis: 'y' });
+});
+</script>
+</body>
+</html>
