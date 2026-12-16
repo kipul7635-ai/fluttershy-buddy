@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <title>Fluttershy Console</title>
 <style>
   :root {
@@ -76,6 +76,10 @@
     background: #333;
     color: var(--text);
     font-size: 22px;
+    touch-action: none; /* we handle press/hold ourselves — stop the browser from scrolling/zooming on these */
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none; /* stop iOS's long-press context menu from eating the press */
   }
   .pad button:active { background: var(--accent); color: #1a1a1f; }
   #up { grid-column: 2; grid-row: 1; }
@@ -92,6 +96,7 @@
   }
   #pointBtn:active { background: var(--accent); color: #1a1a1f; }
   #pointBtn:disabled { opacity: 0.4; cursor: default; }
+  #pointBtn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
   #stateLabel { font-weight: 600; color: var(--accent); }
 </style>
@@ -210,18 +215,31 @@ function send(payload) {
   }
 }
 
-// Press-and-hold controls: mouse + touch, with safety releases so a
-// stuck button can't leave her walking/flying forever if the pointer
-// drags off the button or the window loses focus mid-press.
+// Press-and-hold controls, via Pointer Events — one unified event model
+// for mouse, touch, and pen instead of separate mouse/touch handlers,
+// which is the more reliable approach on mobile browsers (iOS Safari in
+// particular can be inconsistent with plain touch events). Pointer capture
+// means we keep getting the "up" event even if a finger slides off the
+// button mid-press, so a held direction can't get stuck.
 function bindHold(el, axis, dir) {
-  const start = (e) => { e.preventDefault(); send({ type: 'moveStart', axis, dir }); };
-  const stop = (e) => { e.preventDefault(); send({ type: 'moveStop', axis }); };
-  el.addEventListener('mousedown', start);
-  el.addEventListener('mouseup', stop);
-  el.addEventListener('mouseleave', stop);
-  el.addEventListener('touchstart', start, { passive: false });
-  el.addEventListener('touchend', stop);
-  el.addEventListener('touchcancel', stop);
+  let active = false;
+  const start = (e) => {
+    e.preventDefault();
+    if (active) return;
+    active = true;
+    el.setPointerCapture?.(e.pointerId);
+    send({ type: 'moveStart', axis, dir });
+  };
+  const stop = (e) => {
+    if (!active) return;
+    active = false;
+    send({ type: 'moveStop', axis });
+  };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerleave', stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault()); // block long-press menu
 }
 
 bindHold($('left'), 'x', -1);
