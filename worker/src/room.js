@@ -42,6 +42,11 @@ export class Room {
     }
     this.sockets[role] = ws;
     this._notify(otherRole, { type: 'peer-connected', role });
+    // Also tell the newcomer if the other side is already here — without
+    // this, whoever connects second never learns the first one is online.
+    if (this.sockets[otherRole]) {
+      this._notify(role, { type: 'peer-connected', role: otherRole });
+    }
 
     ws.addEventListener('message', (event) => {
       const other = this.sockets[otherRole];
