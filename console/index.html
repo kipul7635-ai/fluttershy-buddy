@@ -118,6 +118,13 @@
     <div class="status-row">State: <span id="stateLabel">—</span></div>
   </div>
 
+  <div class="panel" id="snapshotPanel" style="display:none;">
+    <img id="snapshotImg" style="width:100%; border-radius: 6px; display:block;" alt="ambient snapshot of friend's screen" />
+    <div class="status-row" style="margin-top:8px;">
+      <span id="snapshotAge" style="color: var(--muted); font-size: 12px;"></span>
+    </div>
+  </div>
+
   <div class="panel">
     <div class="pad">
       <button id="up">↑</button>
@@ -139,6 +146,17 @@ const friendDot = $('friendDot');
 const friendStatus = $('friendStatus');
 const stateLabel = $('stateLabel');
 const pointBtn = $('pointBtn');
+const snapshotPanel = $('snapshotPanel');
+const snapshotImg = $('snapshotImg');
+const snapshotAgeEl = $('snapshotAge');
+
+let lastSnapshotTime = null;
+setInterval(() => {
+  if (!lastSnapshotTime) return;
+  const secs = Math.round((Date.now() - lastSnapshotTime) / 1000);
+  const label = secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ${secs % 60}s ago`;
+  snapshotAgeEl.textContent = `Ambient snapshot — updated ${label} (not live)`;
+}, 1000);
 
 workerUrlInput.value = localStorage.getItem('fluttershy_worker_url') || '';
 ownerTokenInput.value = localStorage.getItem('fluttershy_owner_token') || '';
@@ -193,6 +211,8 @@ connectBtn.addEventListener('click', () => {
     setWsStatus(e.code === 1006 ? 'Connection failed (check URL/token)' : 'Disconnected', 'bad');
     setFriendStatus('Friend: unknown');
     ws = null;
+    snapshotPanel.style.display = 'none';
+    lastSnapshotTime = null;
   };
   ws.onerror = () => setWsStatus('Connection error', 'bad');
   ws.onmessage = (event) => {
@@ -203,8 +223,14 @@ connectBtn.addEventListener('click', () => {
     } else if (msg.type === 'peer-disconnected' && msg.role === 'friend') {
       setFriendStatus('Friend: disconnected', 'bad');
       stateLabel.textContent = '—';
+      snapshotPanel.style.display = 'none';
+      lastSnapshotTime = null;
     } else if (msg.type === 'state') {
       stateLabel.textContent = msg.state;
+    } else if (msg.type === 'snapshot') {
+      snapshotImg.src = msg.data;
+      lastSnapshotTime = msg.t || Date.now();
+      snapshotPanel.style.display = 'block';
     }
   };
 });
