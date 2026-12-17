@@ -23,4 +23,18 @@ contextBridge.exposeInMainWorld('buddyBridge', {
   reportState: (state) => {
     ipcRenderer.send('state-changed', state);
   },
+  // WebRTC signaling + screen-share lifecycle (used by stream.js).
+  // 'signal' carries watch-start / rtc / watch-stop / watch-quality /
+  // share-paused from the owner (via main.js); sendSignal sends rtc
+  // offers/ICE back out; reportLive tells main (and the owner) whether a
+  // stream is actually running.
+  onSignal: (callback) => {
+    ipcRenderer.on('signal', (_event, payload) => callback(payload));
+  },
+  sendSignal: (payload) => {
+    ipcRenderer.send('signal-out', payload);
+  },
+  reportLive: (info) => {
+    ipcRenderer.send('live-state', info);
+  },
 });

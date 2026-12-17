@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const WebSocket = require('ws');
@@ -7,6 +7,13 @@ let win;
 let isDragging = false;
 let lastHover = false;
 let spriteBounds = null; // {left, top, width, height} in renderer/window-local coords
+
+// --- Sharing state ---------------------------------------------------------
+let config = null;
+let ownerOnline = false;      // is the owner's console connected right now?
+let liveActive = false;       // is a live WebRTC stream running right now?
+let sharingPaused = false;    // friend-side kill switch (F9) — blocks live AND ambient
+let ambientIntervalMs = 30 * 1000; // owner can change this (10s–10min), see 'ambient-config'
 
 function send(channel, payload) {
   if (win) win.webContents.send(channel, payload);
@@ -34,6 +41,9 @@ function createOverlay() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // The overlay doubles as the WebRTC sender (see stream.js), so keep its
+      // timers/encoder running at full speed even if the OS thinks it's idle.
+      backgroundThrottling: false,
     },
   });
 
@@ -117,6 +127,16 @@ function registerDevControls() {
   globalShortcut.register('Down', () => send('input', { type: 'moveStart', axis: 'y', dir: -1 }));
   globalShortcut.register('Space', () => send('input', { type: 'point' }));
   globalShortcut.register('F2', () => send('input', { type: 'toggleDebug' }));
+  // Friend-side privacy switch: instantly stops any live stream and holds
+  // back ambient snapshots until pressed again. Will move to the tray menu.
+  globalShortcut.register('F9', toggleSharingPaused);
+}
+
+function toggleSharingPaused() {
+  sharingPaused = !sharingPaused;
+  if (sharingPaused) send('signal', { type: 'watch-stop' });
+  send('signal', { type: 'share-paused', paused: sharingPaused });
+  sendToOwner({ type: 'privacy', paused: sharingPaused });
 }
 
 // --- Web console connection ---------------------------------------------
@@ -139,12 +159,12 @@ function loadConfig() {
   }
   try {
     const raw = fs.readFileSync(configPath, 'utf8');
-    const config = JSON.parse(raw);
-    if (!config.workerUrl || !config.friendKey) {
+    const parsed = JSON.parse(raw);
+    if (!parsed.workerUrl || !parsed.friendKey) {
       console.warn('config.json is missing workerUrl or friendKey — skipping console connection.');
       return null;
     }
-    return config;
+    return parsed;
   } catch (e) {
     console.warn('config.json could not be parsed:', e.message);
     return null;
@@ -158,7 +178,88 @@ function toWsUrl(base) {
   return url;
 }
 
-function connectToWorker(config) {
+function toHttpUrl(base) {
+  let url = base.trim().replace(/\/$/, '');
+  url = url.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
+  if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+  return url;
+}
+
+function sendToOwner(payload) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+  }
+}
+
+// --- WebRTC support ------------------------------------------------------
+// The actual peer connection lives in the overlay renderer (src/stream.js)
+// because that's where Chromium's WebRTC stack is. This file's job is just:
+//  1. let the renderer capture the primary screen without a picker dialog,
+//  2. ferry signaling messages between the relay socket and the renderer,
+//  3. fetch ICE (STUN/TURN) servers from the Worker's /ice endpoint.
+const FALLBACK_ICE = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+
+async function fetchIceServers() {
+  if (!config) return FALLBACK_ICE;
+  try {
+    const res = await fetch(
+      `${toHttpUrl(config.workerUrl)}/ice?key=${encodeURIComponent(config.friendKey)}`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (Array.isArray(data.iceServers) && data.iceServers.length) return data.iceServers;
+  } catch (e) {
+    console.warn('Could not fetch ICE servers, falling back to STUN only:', e.message);
+  }
+  return FALLBACK_ICE;
+}
+
+function installDisplayMediaHandler() {
+  // Answers the renderer's getDisplayMedia() call automatically with the
+  // primary display, so there's no "choose what to share" dialog on the
+  // friend's PC. Denied outright while sharing is paused.
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    if (sharingPaused) { callback({}); return; }
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'] });
+      const primaryId = String(screen.getPrimaryDisplay().id);
+      const source = sources.find((s) => s.display_id === primaryId) || sources[0];
+      callback(source ? { video: source } : {});
+    } catch (e) {
+      console.warn('Screen source lookup failed:', e.message);
+      callback({});
+    }
+  }, { useSystemPicker: false });
+}
+
+// Renderer -> owner: only WebRTC signaling is allowed through this channel.
+ipcMain.on('signal-out', (_event, msg) => {
+  if (msg && msg.type === 'rtc') sendToOwner(msg);
+});
+
+// Renderer reports when a live stream actually starts/stops.
+ipcMain.on('live-state', (_event, info) => {
+  const wasLive = liveActive;
+  liveActive = !!(info && info.live);
+  sendToOwner({ type: 'watch-status', ...info });
+  // The moment a live view ends, push one fresh ambient snapshot so the
+  // owner's "last seen" picture of this friend isn't stale.
+  if (wasLive && !liveActive) setTimeout(() => sendAmbientSnapshot(), 500);
+});
+
+function onOwnerPresent() {
+  ownerOnline = true;
+  sendToOwner({ type: 'privacy', paused: sharingPaused });
+  sendAmbientSnapshot();
+}
+
+function onOwnerGone() {
+  ownerOnline = false;
+  send('signal', { type: 'watch-stop' }); // never leave capture running for nobody
+}
+
+function connectToWorker() {
   const url = `${toWsUrl(config.workerUrl)}/connect/friend?key=${encodeURIComponent(config.friendKey)}`;
 
   try {
@@ -169,7 +270,7 @@ function connectToWorker(config) {
     console.warn('Could not connect to console relay (check workerUrl in config.json):', e.message);
     socket = null;
     if (!reconnectTimer) {
-      reconnectTimer = setTimeout(() => { reconnectTimer = null; connectToWorker(config); }, 3000);
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; connectToWorker(); }, 3000);
     }
     return;
   }
@@ -178,25 +279,64 @@ function connectToWorker(config) {
     console.log('Connected to web console relay.');
   });
 
-  socket.on('message', (data) => {
+  socket.on('message', async (data) => {
     let msg;
     try { msg = JSON.parse(data.toString()); } catch (e) { return; }
 
-    // Pass recognized command shapes straight through to the renderer —
-    // same payload format the keyboard dev controls already use.
-    if (['moveStart', 'moveStop', 'point', 'toggleDebug'].includes(msg.type)) {
-      send('input', msg);
+    // Presence messages come from the relay itself.
+    if (msg.type === 'peer-connected') { if (msg.role === 'owner') onOwnerPresent(); return; }
+    if (msg.type === 'peer-disconnected') { if (msg.role === 'owner') onOwnerGone(); return; }
+
+    // Anything else was sent by the owner, so they're clearly here.
+    ownerOnline = true;
+
+    switch (msg.type) {
+      // Pass recognized command shapes straight through to the renderer —
+      // same payload format the keyboard dev controls already use.
+      case 'moveStart':
+      case 'moveStop':
+      case 'point':
+      case 'toggleDebug':
+        send('input', msg);
+        break;
+
+      // Owner wants to watch this friend's screen live.
+      case 'watch-start': {
+        if (sharingPaused) {
+          sendToOwner({ type: 'watch-status', sid: msg.sid, live: false, reason: 'paused' });
+          break;
+        }
+        const iceServers = await fetchIceServers();
+        send('signal', { ...msg, iceServers });
+        break;
+      }
+
+      case 'rtc':
+      case 'watch-stop':
+      case 'watch-quality':
+        send('signal', msg);
+        break;
+
+      // Owner tunes how often ambient snapshots arrive (while NOT watching live).
+      case 'ambient-config': {
+        const ms = Number(msg.intervalMs);
+        if (Number.isFinite(ms)) {
+          ambientIntervalMs = Math.min(10 * 60 * 1000, Math.max(10 * 1000, ms));
+          scheduleAmbient();
+        }
+        break;
+      }
     }
-    // 'peer-connected' / 'peer-disconnected' messages are owner-console-side
-    // concerns and don't need any action here.
   });
 
   const scheduleReconnect = () => {
     socket = null;
+    ownerOnline = false;
+    send('signal', { type: 'watch-stop' }); // relay gone -> nobody can see the stream anyway
     if (reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      connectToWorker(config);
+      connectToWorker();
     }, 3000);
   };
 
@@ -210,20 +350,15 @@ function connectToWorker(config) {
 // Renderer reports every state change here (see preload.js reportState),
 // and we forward it out to the console if we're connected.
 ipcMain.on('state-changed', (_event, state) => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: 'state', state }));
-  }
+  sendToOwner({ type: 'state', state });
 });
 
 // --- Ambient screen snapshots --------------------------------------------
-// Low-frequency, low-fidelity screenshots sent through the same WebSocket
-// connection we already have — enough for ambient "what are they up to"
-// awareness without being a live feed. Deliberately NOT real-time: this is
-// the explicitly-agreed-on non-invasive middle ground, not a substitute for
-// the consent/visibility safeguards (tray icon, opt-out toggle, startup
-// notice) that still need to be built before this should go to anyone
-// beyond a friend who already knows exactly what this project does.
-const SNAPSHOT_INTERVAL_MS = 2.5 * 60 * 1000; // ~every 2.5 minutes, per spec
+// Low-frequency, low-fidelity screenshots over the same WebSocket — the
+// "what are they up to" view for friends the owner is NOT currently
+// watching live. They only run while the owner's console is connected,
+// pause while a live stream is active (the live view replaces them), and
+// stop completely while the friend has sharing paused (F9).
 const SNAPSHOT_WIDTH = 960; // downscaled — keeps payloads small over the relay
 const SNAPSHOT_JPEG_QUALITY = 60; // 0-100
 
@@ -236,9 +371,9 @@ async function captureSnapshot() {
       thumbnailSize: { width: SNAPSHOT_WIDTH, height: Math.round(SNAPSHOT_WIDTH * aspect) },
     });
     if (!sources.length) return null;
-    // Multi-monitor selection isn't built yet — same primary-display-only
-    // scope as the rest of this prototype.
-    const jpeg = sources[0].thumbnail.toJPEG(SNAPSHOT_JPEG_QUALITY);
+    const primaryId = String(display.id);
+    const source = sources.find((s) => s.display_id === primaryId) || sources[0];
+    const jpeg = source.thumbnail.toJPEG(SNAPSHOT_JPEG_QUALITY);
     return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
   } catch (e) {
     console.warn('Snapshot capture failed:', e.message);
@@ -246,24 +381,33 @@ async function captureSnapshot() {
   }
 }
 
-function startSnapshotLoop() {
-  setInterval(async () => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) return; // no one's watching — skip the work
-    const dataUrl = await captureSnapshot();
-    if (dataUrl && socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'snapshot', data: dataUrl, t: Date.now() }));
-    }
-  }, SNAPSHOT_INTERVAL_MS);
+async function sendAmbientSnapshot() {
+  if (!ownerOnline || sharingPaused || liveActive) return;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  const dataUrl = await captureSnapshot();
+  if (dataUrl && !sharingPaused && !liveActive) {
+    sendToOwner({ type: 'snapshot', data: dataUrl, t: Date.now() });
+  }
+}
+
+let ambientTimer = null;
+function scheduleAmbient() {
+  clearTimeout(ambientTimer);
+  ambientTimer = setTimeout(async () => {
+    await sendAmbientSnapshot();
+    scheduleAmbient();
+  }, ambientIntervalMs);
 }
 
 app.whenReady().then(() => {
   createOverlay();
+  installDisplayMediaHandler();
   registerDevControls();
   startHoverPolling();
-  startSnapshotLoop();
+  scheduleAmbient();
 
-  const config = loadConfig();
-  if (config) connectToWorker(config);
+  config = loadConfig();
+  if (config) connectToWorker();
 });
 
 app.on('window-all-closed', () => {
