@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen, ipcMain, globalShortcut } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const WebSocket = require('ws');
@@ -22,6 +22,8 @@ function createOverlay() {
   win = new BrowserWindow({
     x, y, width, height,
     transparent: true,
+    backgroundColor: '#00000000', // explicit transparent ARGB — some GPU/driver setups
+                                   // render transparent:true alone as an opaque block without this
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
@@ -38,6 +40,20 @@ function createOverlay() {
   win.setAlwaysOnTop(true, 'screen-saver'); // stays above fullscreen apps/games on most platforms
   win.setIgnoreMouseEvents(true, { forward: true }); // click-through by default
   win.loadFile(path.join(__dirname, 'index.html'));
+
+  // TEMPORARY diagnostics — forwards any error from the overlay page (JS
+  // errors, console.log/error calls) straight into this terminal, so we
+  // don't need a separate DevTools window to see what's going wrong.
+  // Safe to remove once the blank/opaque window issue is confirmed fixed.
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    console.error('Overlay page failed to load:', errorCode, errorDescription);
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('Overlay renderer crashed:', details.reason);
+  });
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    console.log(`[overlay console] ${message} (${sourceId}:${line})`);
+  });
 
   screen.on('display-metrics-changed', () => {
     const d = screen.getPrimaryDisplay();
@@ -138,12 +154,25 @@ function loadConfig() {
 function toWsUrl(base) {
   let url = base.trim().replace(/\/$/, '');
   url = url.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+  if (!/^wss?:\/\//.test(url)) url = 'wss://' + url; // tolerate a bare domain with no protocol
   return url;
 }
 
 function connectToWorker(config) {
   const url = `${toWsUrl(config.workerUrl)}/connect/friend?key=${encodeURIComponent(config.friendKey)}`;
-  socket = new WebSocket(url);
+
+  try {
+    socket = new WebSocket(url);
+  } catch (e) {
+    // A malformed workerUrl throws synchronously here rather than emitting
+    // a normal 'error' event — without this catch it crashes the whole app.
+    console.warn('Could not connect to console relay (check workerUrl in config.json):', e.message);
+    socket = null;
+    if (!reconnectTimer) {
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; connectToWorker(config); }, 3000);
+    }
+    return;
+  }
 
   socket.on('open', () => {
     console.log('Connected to web console relay.');
@@ -186,10 +215,52 @@ ipcMain.on('state-changed', (_event, state) => {
   }
 });
 
+// --- Ambient screen snapshots --------------------------------------------
+// Low-frequency, low-fidelity screenshots sent through the same WebSocket
+// connection we already have — enough for ambient "what are they up to"
+// awareness without being a live feed. Deliberately NOT real-time: this is
+// the explicitly-agreed-on non-invasive middle ground, not a substitute for
+// the consent/visibility safeguards (tray icon, opt-out toggle, startup
+// notice) that still need to be built before this should go to anyone
+// beyond a friend who already knows exactly what this project does.
+const SNAPSHOT_INTERVAL_MS = 2.5 * 60 * 1000; // ~every 2.5 minutes, per spec
+const SNAPSHOT_WIDTH = 960; // downscaled — keeps payloads small over the relay
+const SNAPSHOT_JPEG_QUALITY = 60; // 0-100
+
+async function captureSnapshot() {
+  try {
+    const display = screen.getPrimaryDisplay();
+    const aspect = display.size.height / display.size.width;
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: SNAPSHOT_WIDTH, height: Math.round(SNAPSHOT_WIDTH * aspect) },
+    });
+    if (!sources.length) return null;
+    // Multi-monitor selection isn't built yet — same primary-display-only
+    // scope as the rest of this prototype.
+    const jpeg = sources[0].thumbnail.toJPEG(SNAPSHOT_JPEG_QUALITY);
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  } catch (e) {
+    console.warn('Snapshot capture failed:', e.message);
+    return null;
+  }
+}
+
+function startSnapshotLoop() {
+  setInterval(async () => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return; // no one's watching — skip the work
+    const dataUrl = await captureSnapshot();
+    if (dataUrl && socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'snapshot', data: dataUrl, t: Date.now() }));
+    }
+  }, SNAPSHOT_INTERVAL_MS);
+}
+
 app.whenReady().then(() => {
   createOverlay();
   registerDevControls();
   startHoverPolling();
+  startSnapshotLoop();
 
   const config = loadConfig();
   if (config) connectToWorker(config);
