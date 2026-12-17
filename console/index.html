@@ -99,6 +99,22 @@
   #pointBtn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
   #stateLabel { font-weight: 600; color: var(--accent); }
+
+  .panel.wide { max-width: 720px; }
+  .screenbox { background: #000; border-radius: 6px; overflow: hidden; min-height: 80px; }
+  .screenbox video, .screenbox img { width: 100%; display: block; }
+  .watch-controls { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  #watchBtn { flex: 1; padding: 10px; background: var(--accent); color: #1a1a1f; font-weight: 600; }
+  #watchBtn.live { background: var(--bad); color: #fff; }
+  #watchBtn:disabled { opacity: 0.4; cursor: default; }
+  #qualitySel, #fsBtn {
+    font: inherit; padding: 9px 10px; border-radius: 6px; border: 1px solid #444;
+    background: #14141a; color: var(--text);
+  }
+  #fsBtn { cursor: pointer; }
+  #watchStatus { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 1.4em; }
+  #watchStatus.ok { color: var(--ok); }
+  #watchStatus.bad { color: var(--bad); }
 </style>
 </head>
 <body>
@@ -118,11 +134,24 @@
     <div class="status-row">State: <span id="stateLabel">—</span></div>
   </div>
 
-  <div class="panel" id="snapshotPanel" style="display:none;">
-    <img id="snapshotImg" style="width:100%; border-radius: 6px; display:block;" alt="ambient snapshot of friend's screen" />
+  <div class="panel wide" id="screenPanel" style="display:none;">
+    <div class="screenbox">
+      <video id="liveVideo" autoplay playsinline muted style="display:none;"></video>
+      <img id="snapshotImg" style="display:none;" alt="ambient snapshot of friend's screen" />
+    </div>
     <div class="status-row" style="margin-top:8px;">
       <span id="snapshotAge" style="color: var(--muted); font-size: 12px;"></span>
     </div>
+    <div class="watch-controls">
+      <button id="watchBtn" disabled>▶ Watch live</button>
+      <select id="qualitySel" title="Live stream quality">
+        <option value="low">Low</option>
+        <option value="medium" selected>Medium</option>
+        <option value="high">High</option>
+      </select>
+      <button id="fsBtn" title="Fullscreen">⛶</button>
+    </div>
+    <div id="watchStatus"></div>
   </div>
 
   <div class="panel">
@@ -146,23 +175,50 @@ const friendDot = $('friendDot');
 const friendStatus = $('friendStatus');
 const stateLabel = $('stateLabel');
 const pointBtn = $('pointBtn');
-const snapshotPanel = $('snapshotPanel');
+const screenPanel = $('screenPanel');
+const liveVideo = $('liveVideo');
 const snapshotImg = $('snapshotImg');
 const snapshotAgeEl = $('snapshotAge');
+const watchBtn = $('watchBtn');
+const qualitySel = $('qualitySel');
+const fsBtn = $('fsBtn');
+const watchStatusEl = $('watchStatus');
 
+workerUrlInput.value = localStorage.getItem('fluttershy_worker_url') || '';
+ownerTokenInput.value = localStorage.getItem('fluttershy_owner_token') || '';
+qualitySel.value = localStorage.getItem('fluttershy_quality') || 'medium';
+
+let ws = null;
+let connected = false;
+
+// --- Screen view state -----------------------------------------------------
+// Two ways of seeing the friend's screen:
+//   live    - WebRTC video, only while you press "Watch live"
+//   ambient - a still snapshot every so often, whenever you're NOT live
 let lastSnapshotTime = null;
+let isLive = false;          // video is actually playing
+let friendOnline = false;
+let friendPaused = false;    // friend hit their kill switch (F9)
+let wantWatching = false;    // user's intent; lets us auto-resume after drops
+let pc = null;
+let sid = null;              // id of the current watch session
+let pendingIce = [];
+let remoteSet = false;
+let retries = 0;
+let retryTimer = null;
+
 setInterval(() => {
-  if (!lastSnapshotTime) return;
+  if (isLive) { snapshotAgeEl.textContent = 'Live'; return; }
+  if (!lastSnapshotTime) { snapshotAgeEl.textContent = ''; return; }
   const secs = Math.round((Date.now() - lastSnapshotTime) / 1000);
   const label = secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ${secs % 60}s ago`;
   snapshotAgeEl.textContent = `Ambient snapshot — updated ${label} (not live)`;
 }, 1000);
 
-workerUrlInput.value = localStorage.getItem('fluttershy_worker_url') || '';
-ownerTokenInput.value = localStorage.getItem('fluttershy_owner_token') || '';
-
-let ws = null;
-let connected = false;
+function setWatchStatus(text, cls) {
+  watchStatusEl.textContent = text || '';
+  watchStatusEl.className = cls || '';
+}
 
 function setWsStatus(text, cls) {
   wsStatus.textContent = text;
@@ -180,7 +236,171 @@ function toWsUrl(base) {
   if (!/^wss?:\/\//.test(url)) url = 'wss://' + url;
   return url;
 }
+function toHttpUrl(base) {
+  let url = base.trim().replace(/\/$/, '');
+  url = url.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
+  if (!/^https?:\/\//.test(url)) url = 'https://' + url;
+  return url;
+}
 
+function refreshWatchUi() {
+  const canWatch = connected && friendOnline && !friendPaused;
+  watchBtn.disabled = !canWatch;
+  watchBtn.textContent = wantWatching ? '■ Stop watching' : '▶ Watch live';
+  watchBtn.classList.toggle('live', wantWatching);
+  screenPanel.style.display = connected && friendOnline ? 'block' : 'none';
+  liveVideo.style.display = isLive ? 'block' : 'none';
+  snapshotImg.style.display = !isLive && snapshotImg.src ? 'block' : 'none';
+}
+
+// --- WebRTC viewer ---------------------------------------------------------
+function newSid() {
+  const id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+  return id.replace(/-/g, '').slice(0, 10);
+}
+
+async function getIceServers() {
+  try {
+    const r = await fetch(`${toHttpUrl(workerUrlInput.value)}/ice?token=${encodeURIComponent(ownerTokenInput.value)}`);
+    if (r.ok) {
+      const data = await r.json();
+      if (Array.isArray(data.iceServers) && data.iceServers.length) return data.iceServers;
+    }
+  } catch (e) { /* fall through to plain STUN */ }
+  return [{ urls: 'stun:stun.cloudflare.com:3478' }];
+}
+
+function teardownPc() {
+  sid = null;
+  if (pc) {
+    pc.ontrack = pc.onicecandidate = pc.onconnectionstatechange = null;
+    try { pc.close(); } catch (e) {}
+    pc = null;
+  }
+  liveVideo.srcObject = null;
+  pendingIce = [];
+  remoteSet = false;
+  isLive = false;
+  refreshWatchUi();
+}
+
+function scheduleRetry(reason) {
+  if (!wantWatching) return;
+  if (retries >= 5) {
+    wantWatching = false;
+    setWatchStatus(`Gave up after several tries (${reason}).`, 'bad');
+    refreshWatchUi();
+    return;
+  }
+  retries++;
+  setWatchStatus(`Reconnecting… (${reason})`);
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { if (wantWatching) startWatch(); }, 1500 * retries);
+}
+
+async function startWatch() {
+  if (!connected || !friendOnline || friendPaused) return;
+  wantWatching = true;
+  teardownPc();
+  const mySid = newSid();
+  sid = mySid;
+  refreshWatchUi();
+  setWatchStatus('Asking friend’s PC to share…');
+
+  const iceServers = await getIceServers();
+  if (sid !== mySid) return; // cancelled while fetching
+
+  pc = new RTCPeerConnection({ iceServers });
+  pc.ontrack = (e) => {
+    liveVideo.srcObject = e.streams[0] || new MediaStream([e.track]);
+    liveVideo.play().catch(() => {});
+  };
+  pc.onicecandidate = (e) => {
+    if (e.candidate) send({ type: 'rtc', sid: mySid, kind: 'ice', candidate: e.candidate.toJSON() });
+  };
+  pc.onconnectionstatechange = () => {
+    if (!pc || sid !== mySid) return;
+    const st = pc.connectionState;
+    if (st === 'connected') {
+      isLive = true;
+      retries = 0;
+      setWatchStatus('Live', 'ok');
+      refreshWatchUi();
+    } else if (st === 'failed' || st === 'closed') {
+      teardownPc();
+      scheduleRetry('connection ' + st);
+    } else if (st === 'disconnected') {
+      setWatchStatus('Connection unstable…');
+      setTimeout(() => {
+        if (pc && sid === mySid && pc.connectionState === 'disconnected') {
+          teardownPc();
+          scheduleRetry('connection lost');
+        }
+      }, 6000);
+    }
+  };
+
+  send({ type: 'watch-start', sid: mySid, quality: qualitySel.value });
+}
+
+function stopWatch(statusText) {
+  wantWatching = false;
+  retries = 0;
+  clearTimeout(retryTimer);
+  if (sid) send({ type: 'watch-stop', sid });
+  teardownPc();
+  setWatchStatus(statusText || '');
+  refreshWatchUi();
+}
+
+async function onRtc(msg) {
+  if (!pc || msg.sid !== sid) return;
+  if (msg.kind === 'offer') {
+    await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+    remoteSet = true;
+    for (const c of pendingIce) await pc.addIceCandidate(c).catch(() => {});
+    pendingIce = [];
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    send({ type: 'rtc', sid, kind: 'answer', sdp: pc.localDescription.sdp });
+    setWatchStatus('Connecting…');
+  } else if (msg.kind === 'ice' && msg.candidate) {
+    if (remoteSet) await pc.addIceCandidate(msg.candidate).catch(() => {});
+    else pendingIce.push(msg.candidate);
+  }
+}
+
+function onWatchStatus(msg) {
+  if (msg.sid && msg.sid !== sid) return; // stale
+  if (msg.live) return; // the peer connection's own state drives "Live"
+  if (msg.reason === 'paused') {
+    friendPaused = true;
+    stopWatch('Friend has paused screen sharing.');
+    return;
+  }
+  if (!wantWatching) return;
+  teardownPc();
+  scheduleRetry(msg.reason || 'stream ended');
+}
+
+watchBtn.addEventListener('click', () => {
+  if (wantWatching) stopWatch('Stopped. Showing ambient snapshots again.');
+  else { retries = 0; startWatch(); }
+});
+
+qualitySel.addEventListener('change', () => {
+  localStorage.setItem('fluttershy_quality', qualitySel.value);
+  if (sid) send({ type: 'watch-quality', sid, quality: qualitySel.value });
+});
+
+fsBtn.addEventListener('click', () => {
+  const el = isLive ? liveVideo : snapshotImg;
+  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen(); // iOS video
+  else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+});
+
+// --- Relay connection ------------------------------------------------------
 connectBtn.addEventListener('click', () => {
   if (connected) {
     ws?.close();
@@ -207,30 +427,59 @@ connectBtn.addEventListener('click', () => {
   };
   ws.onclose = (e) => {
     connected = false;
+    friendOnline = false;
+    friendPaused = false;
     connectBtn.textContent = 'Connect';
     setWsStatus(e.code === 1006 ? 'Connection failed (check URL/token)' : 'Disconnected', 'bad');
     setFriendStatus('Friend: unknown');
     ws = null;
-    snapshotPanel.style.display = 'none';
+    stopWatch('');
     lastSnapshotTime = null;
+    refreshWatchUi();
   };
   ws.onerror = () => setWsStatus('Connection error', 'bad');
-  ws.onmessage = (event) => {
+  ws.onmessage = async (event) => {
     let msg;
     try { msg = JSON.parse(event.data); } catch (e) { return; }
-    if (msg.type === 'peer-connected' && msg.role === 'friend') {
-      setFriendStatus('Friend: connected', 'ok');
-    } else if (msg.type === 'peer-disconnected' && msg.role === 'friend') {
-      setFriendStatus('Friend: disconnected', 'bad');
-      stateLabel.textContent = '—';
-      snapshotPanel.style.display = 'none';
-      lastSnapshotTime = null;
-    } else if (msg.type === 'state') {
-      stateLabel.textContent = msg.state;
-    } else if (msg.type === 'snapshot') {
-      snapshotImg.src = msg.data;
-      lastSnapshotTime = msg.t || Date.now();
-      snapshotPanel.style.display = 'block';
+    try {
+      if (msg.type === 'peer-connected' && msg.role === 'friend') {
+        friendOnline = true;
+        setFriendStatus('Friend: connected', 'ok');
+        refreshWatchUi();
+        // The friend's PC (re)connected: pick the live view back up if we were in one.
+        if (wantWatching) { retries = 0; setTimeout(() => { if (wantWatching) startWatch(); }, 1000); }
+      } else if (msg.type === 'peer-disconnected' && msg.role === 'friend') {
+        friendOnline = false;
+        setFriendStatus('Friend: disconnected', 'bad');
+        stateLabel.textContent = '—';
+        teardownPc();
+        lastSnapshotTime = null;
+        snapshotImg.removeAttribute('src');
+        if (wantWatching) setWatchStatus('Friend went offline. Will resume when they’re back.');
+        refreshWatchUi();
+      } else if (msg.type === 'state') {
+        stateLabel.textContent = msg.state;
+      } else if (msg.type === 'snapshot') {
+        if (isLive) return; // live view replaces ambient snapshots
+        snapshotImg.src = msg.data;
+        lastSnapshotTime = msg.t || Date.now();
+        refreshWatchUi();
+      } else if (msg.type === 'privacy') {
+        friendPaused = !!msg.paused;
+        if (friendPaused) {
+          if (wantWatching || isLive) stopWatch('Friend has paused screen sharing.');
+          else setWatchStatus('Friend has paused screen sharing.');
+        } else {
+          setWatchStatus('Friend resumed sharing.');
+        }
+        refreshWatchUi();
+      } else if (msg.type === 'watch-status') {
+        onWatchStatus(msg);
+      } else if (msg.type === 'rtc') {
+        await onRtc(msg);
+      }
+    } catch (e) {
+      console.error('message handling failed', msg && msg.type, e);
     }
   };
 });
