@@ -134,7 +134,7 @@ class FluttershyFSM {
 
   moveHorizontal(dir) {
     if (!this.isControllable) return;
-    this._resetIdleDecay();
+    this._clearIdleDecay();
     this._clearMouseover();
 
     // Standing up from any resting pose before walking, per spec.
@@ -158,7 +158,7 @@ class FluttershyFSM {
   // upperButton()/lowerButton() instead (see below).
   moveVertical(dir) {
     if (!this.isControllable || !this.isFlying) return;
-    this._resetIdleDecay();
+    this._clearIdleDecay();
     this._clearMouseover();
 
     this.state = 'fly';
@@ -187,7 +187,7 @@ class FluttershyFSM {
   // vertical thrust via moveVertical() instead of a step button.
   upperButton() {
     if (!this.isControllable) return;
-    this._resetIdleDecay();
+    this._clearIdleDecay();
     this._clearMouseover();
 
     if (this.state === 'sit' || this.state === 'lay' || this.state === 'sleep') {
@@ -207,7 +207,7 @@ class FluttershyFSM {
   lowerButton() {
     if (!this.isControllable) return;
     if (this.isFlying) return;
-    this._resetIdleDecay();
+    this._clearIdleDecay();
     this._clearMouseover();
 
     const i = GROUND_LADDER.indexOf(this.state);
