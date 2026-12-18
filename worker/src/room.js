@@ -2,12 +2,8 @@
 // console) and one "friend" (the Electron client) — and relays messages
 // between them verbatim. Auth already happened in index.js before we ever
 // get here, so this file just has to plumb messages through and tell each
-// side when the other connects/disconnects.
-//
-// This is a single-room setup for one friend. To support multiple friends
-// later, index.js would derive a different Durable Object id per friend
-// key instead of the one fixed id it uses now — this file doesn't need to
-// change for that.
+// side when the other connects/disconnects. index.js creates one Room per
+// friend, so rooms never see each other's traffic.
 
 export class Room {
   constructor(state, env) {
@@ -19,6 +15,14 @@ export class Room {
   async fetch(request) {
     const url = new URL(request.url);
     const role = url.searchParams.get('role'); // 'owner' or 'friend', set by index.js after auth
+
+    // Internal call from index.js when the owner removes a friend: drop the
+    // friend's live connection right away instead of waiting for a reconnect.
+    if (url.pathname === '/kick') {
+      const ws = this.sockets.friend;
+      if (ws) { try { ws.close(4001, 'removed'); } catch (e) {} }
+      return new Response('ok');
+    }
 
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected a WebSocket connection', { status: 400 });
