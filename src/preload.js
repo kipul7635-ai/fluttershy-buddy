@@ -20,8 +20,8 @@ contextBridge.exposeInMainWorld('buddyBridge', {
     ipcRenderer.send('set-dragging', dragging);
   },
   // Lets the web console show a live "what is she doing right now" status.
-  reportState: (state) => {
-    ipcRenderer.send('state-changed', state);
+  reportState: (state, flying) => {
+    ipcRenderer.send('state-changed', state, !!flying);
   },
   // WebRTC signaling + screen-share lifecycle (used by stream.js).
   // 'signal' carries watch-start / rtc / watch-stop / watch-quality /

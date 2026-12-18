@@ -26,6 +26,23 @@
       transform-origin: center bottom;
     }
 
+    /* Message bubble above her; the fade-out itself is driven from renderer.js */
+    .bubble {
+      position: absolute;
+      max-width: 260px;
+      padding: 8px 12px;
+      background: #fff;
+      color: #222;
+      border-radius: 12px;
+      font: 14px/1.35 system-ui, sans-serif;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      pointer-events: none;
+      user-select: none;
+    }
+    @keyframes bubble-fade { from { opacity: 1; } to { opacity: 0; } }
+
     /* Debug panel: only shown/interactive while debug mode is on (F2) */
     #debug-panel {
       display: none;
@@ -65,12 +82,30 @@
     }
     #share-badge.live { display: block; background: rgba(200, 50, 60, 0.9); }
     #share-badge.paused { display: block; background: rgba(60, 60, 70, 0.85); }
+
+    /* Shown while the friend has allowed remote interaction (F8). */
+    #interact-badge {
+      display: none;
+      position: absolute;
+      top: 40px;
+      right: 12px;
+      max-width: 360px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font: 12px/1.3 system-ui, sans-serif;
+      color: #fff;
+      pointer-events: none;
+      user-select: none;
+    }
+    #interact-badge.on { display: block; background: rgba(40, 110, 200, 0.9); }
+    #interact-badge.note { display: block; background: rgba(60, 60, 70, 0.9); }
   </style>
 </head>
 <body>
   <div id="stage">
     <img id="fluttershy" src="assets/idle.gif" alt="" />
     <div id="share-badge"></div>
+    <div id="interact-badge"></div>
     <div id="debug-panel">
       <div class="row">state: <span id="debug-state">idle</span></div>
       <div class="row">

@@ -2,6 +2,8 @@ const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer, se
 const path = require('path');
 const fs = require('fs');
 const WebSocket = require('ws');
+const { InteractionController } = require('./interact');
+const { createBackend, checkSupport } = require('./input/backends');
 
 let win;
 let isDragging = false;
@@ -13,6 +15,7 @@ let config = null;
 let ownerOnline = false;      // is the owner's console connected right now?
 let liveActive = false;       // is a live WebRTC stream running right now?
 let sharingPaused = false;    // friend-side kill switch (F9) — blocks live AND ambient
+let interaction = null;       // remote clicking/typing/mouse control; OFF until the friend presses F8
 let ambientIntervalMs = 30 * 1000; // owner can change this (10s–10min), see 'ambient-config'
 
 function send(channel, payload) {
@@ -113,28 +116,28 @@ ipcMain.on('set-interactive', (_event, interactive) => {
   win.setIgnoreMouseEvents(!interactive, { forward: !interactive });
 });
 
-// --- Temporary local keyboard controls ---------------------------------
-// Standing in for commands that will eventually arrive over the WebSocket
-// from the web console. globalShortcut only gives us discrete "pressed"
-// events (no reliable key-up without a native hook library), so holding a
-// direction is faked client-side with a short repeat burst that auto-stops
-// — see renderer.js. Real held-key control will come for free once input
-// is actually driven by mousedown/mouseup on the web console's buttons.
+// --- Local keyboard shortcuts -------------------------------------------
+// She is controlled from the web console only; there are no movement keys on
+// the PC anymore. These are the only global shortcuts left:
+//   F2  debug panel (sprite scale/offset tuning)
+//   F8  allow/stop remote interaction (clicks, typing, mouse control) — off at every launch
+//   F9  pause/resume all screen sharing (friend-side privacy switch)
+//   F10 change the friend code
 function registerDevControls() {
-  globalShortcut.register('Left', () => send('input', { type: 'moveStart', axis: 'x', dir: -1 }));
-  globalShortcut.register('Right', () => send('input', { type: 'moveStart', axis: 'x', dir: 1 }));
-  globalShortcut.register('Up', () => send('input', { type: 'moveStart', axis: 'y', dir: 1 }));
-  globalShortcut.register('Down', () => send('input', { type: 'moveStart', axis: 'y', dir: -1 }));
-  globalShortcut.register('Space', () => send('input', { type: 'point' }));
   globalShortcut.register('F2', () => send('input', { type: 'toggleDebug' }));
   // Friend-side privacy switch: instantly stops any live stream and holds
   // back ambient snapshots until pressed again. Will move to the tray menu.
+  globalShortcut.register('F8', () => { if (interaction) interaction.toggleAllowed(); });
   globalShortcut.register('F9', toggleSharingPaused);
+  globalShortcut.register('F10', () => openSetupWindow()); // change friend code
 }
 
 function toggleSharingPaused() {
   sharingPaused = !sharingPaused;
-  if (sharingPaused) send('signal', { type: 'watch-stop' });
+  if (sharingPaused) {
+    send('signal', { type: 'watch-stop' });
+    if (interaction) interaction.stopAll('paused'); // let go of any held buttons / mouse mode
+  }
   send('signal', { type: 'share-paused', paused: sharingPaused });
   sendToOwner({ type: 'privacy', paused: sharingPaused });
 }
@@ -148,27 +151,49 @@ function toggleSharingPaused() {
 let socket = null;
 let reconnectTimer = null;
 
+// Where the setup window saves the friend code (per user, survives updates).
+function friendConfigPath() {
+  return path.join(app.getPath('userData'), 'friend.json');
+}
+
+// A friend code looks like "FB1." + base64url("<worker url>\n<friend key>").
+// The console's "Add friend" button makes them; one paste is all a friend needs.
+function parseFriendCode(raw) {
+  if (typeof raw !== 'string') return null;
+  const code = raw.replace(/\s+/g, '');
+  if (!code.startsWith('FB1.')) return null;
+  let decoded;
+  try { decoded = Buffer.from(code.slice(4), 'base64url').toString('utf8'); } catch (e) { return null; }
+  const [workerUrl, friendKey] = decoded.split('\n');
+  if (!/^https?:\/\/\S+$/.test(workerUrl || '')) return null;
+  if (!/^[A-Za-z0-9_-]{16,200}$/.test(friendKey || '')) return null;
+  return { workerUrl, friendKey };
+}
+
 function loadConfig() {
-  const configPath = path.join(app.getAppPath(), 'config.json');
-  if (!fs.existsSync(configPath)) {
-    console.warn(
-      `No config.json found at ${configPath} — running in local-only mode ` +
-      '(keyboard controls still work; copy config.example.json to config.json to connect to the web console).'
-    );
-    return null;
-  }
+  // 1. The friend code saved by the setup window.
   try {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!parsed.workerUrl || !parsed.friendKey) {
-      console.warn('config.json is missing workerUrl or friendKey — skipping console connection.');
-      return null;
+    const saved = friendConfigPath();
+    if (fs.existsSync(saved)) {
+      const parsed = JSON.parse(fs.readFileSync(saved, 'utf8'));
+      if (parsed.workerUrl && parsed.friendKey) return parsed;
     }
-    return parsed;
   } catch (e) {
-    console.warn('config.json could not be parsed:', e.message);
-    return null;
+    console.warn('Saved friend code could not be read:', e.message);
   }
+
+  // 2. Dev fallback: a config.json next to package.json.
+  const configPath = path.join(app.getAppPath(), 'config.json');
+  if (fs.existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (parsed.workerUrl && parsed.friendKey) return parsed;
+      console.warn('config.json is missing workerUrl or friendKey — ignoring it.');
+    } catch (e) {
+      console.warn('config.json could not be parsed:', e.message);
+    }
+  }
+  return null; // no code yet -> the setup window opens
 }
 
 function toWsUrl(base) {
@@ -251,35 +276,78 @@ ipcMain.on('live-state', (_event, info) => {
 function onOwnerPresent() {
   ownerOnline = true;
   sendToOwner({ type: 'privacy', paused: sharingPaused });
+  if (lastState) sendToOwner({ type: 'state', ...lastState });
+  if (interaction) sendToOwner({ type: 'interaction', ...interaction.status() });
   sendAmbientSnapshot();
 }
 
 function onOwnerGone() {
   ownerOnline = false;
   send('signal', { type: 'watch-stop' }); // never leave capture running for nobody
+  if (interaction) interaction.stopAll('owner-left'); // ...or a mouse button held for nobody
+}
+
+// Bumped whenever a connection is (re)started or stopped, so callbacks from
+// an old socket can tell they're stale and do nothing.
+let connectEpoch = 0;
+let rejected = false; // the relay told us our code is invalid/removed: stop retrying
+
+function stopWorkerConnection() {
+  connectEpoch++;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (socket) { try { socket.close(); } catch (e) {} socket = null; }
+  ownerOnline = false;
+  send('signal', { type: 'watch-stop' });
+  if (interaction) interaction.stopAll('disconnected');
+}
+
+function handleRejected(kind) {
+  if (rejected) return;
+  rejected = true;
+  stopWorkerConnection();
+  openSetupWindow(
+    kind === 'removed'
+      ? 'You were removed from the world. Ask for a new friend code if that wasn’t intended.'
+      : 'That friend code was rejected. Ask for a new one.'
+  );
 }
 
 function connectToWorker() {
+  const epoch = ++connectEpoch;
+  rejected = false;
+  const live = () => epoch === connectEpoch;
   const url = `${toWsUrl(config.workerUrl)}/connect/friend?key=${encodeURIComponent(config.friendKey)}`;
+
+  const scheduleReconnect = () => {
+    if (!live()) return;
+    socket = null;
+    ownerOnline = false;
+    send('signal', { type: 'watch-stop' }); // relay gone -> nobody can see the stream anyway
+    if (interaction) interaction.stopAll('disconnected');
+    if (rejected || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (epoch === connectEpoch) connectToWorker();
+    }, 3000);
+  };
 
   try {
     socket = new WebSocket(url);
   } catch (e) {
     // A malformed workerUrl throws synchronously here rather than emitting
     // a normal 'error' event — without this catch it crashes the whole app.
-    console.warn('Could not connect to console relay (check workerUrl in config.json):', e.message);
-    socket = null;
-    if (!reconnectTimer) {
-      reconnectTimer = setTimeout(() => { reconnectTimer = null; connectToWorker(); }, 3000);
-    }
+    console.warn('Could not connect to console relay (check the friend code / workerUrl):', e.message);
+    scheduleReconnect();
     return;
   }
 
   socket.on('open', () => {
-    console.log('Connected to web console relay.');
+    if (live()) console.log('Connected to web console relay.');
   });
 
   socket.on('message', async (data) => {
+    if (!live()) return;
     let msg;
     try { msg = JSON.parse(data.toString()); } catch (e) { return; }
 
@@ -293,11 +361,28 @@ function connectToWorker() {
     switch (msg.type) {
       // Pass recognized command shapes straight through to the renderer —
       // same payload format the keyboard dev controls already use.
-      case 'moveStart':
-      case 'moveStop':
-      case 'point':
+      case 'move':      // {x, y} vector, streamed while a control is held
+      case 'flight':    // {on}
+      case 'rest':      // sit -> lay -> sleep
       case 'toggleDebug':
         send('input', msg);
+        break;
+
+      // Remote interaction. The controller ignores all of these unless the
+      // friend has switched interaction on with F8 (and sharing isn't paused).
+      case 'click':
+      case 'hold':
+      case 'interact-ping':
+      case 'mouse-mode':
+      case 'cursor':
+      case 'type':
+      case 'key':
+        if (interaction) interaction.handle(msg);
+        break;
+
+      // Text for the bubble above her. Only plain strings get through.
+      case 'say':
+        if (typeof msg.text === 'string') send('input', { type: 'say', text: msg.text.slice(0, 300) });
         break;
 
       // Owner wants to watch this friend's screen live.
@@ -329,28 +414,80 @@ function connectToWorker() {
     }
   });
 
-  const scheduleReconnect = () => {
-    socket = null;
-    ownerOnline = false;
-    send('signal', { type: 'watch-stop' }); // relay gone -> nobody can see the stream anyway
-    if (reconnectTimer) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connectToWorker();
-    }, 3000);
-  };
-
-  socket.on('close', scheduleReconnect);
+  socket.on('close', (code) => {
+    if (live() && code === 4001) handleRejected('removed'); // owner removed this friend
+    scheduleReconnect();
+  });
   socket.on('error', (err) => {
+    if (!live()) return;
     console.warn('Console relay connection error:', err.message);
+    if (/\b401\b/.test(err.message)) handleRejected('invalid'); // key not recognised
     scheduleReconnect();
   });
 }
 
+// --- Friend-code setup window ---------------------------------------------
+// A small normal window where the friend pastes the code once. Opens
+// automatically when there's no saved code (or the code gets rejected), and
+// any time with F10 to switch to a different code.
+let setupWin = null;
+
+function openSetupWindow(note = '') {
+  if (setupWin && !setupWin.isDestroyed()) { setupWin.focus(); return; }
+  setupWin = new BrowserWindow({
+    width: 480,
+    height: 340,
+    resizable: false,
+    autoHideMenuBar: true,
+    alwaysOnTop: true, // the overlay sits at a very high level; stay reachable
+    title: 'Fluttershy Buddy: friend code',
+    webPreferences: {
+      preload: path.join(__dirname, 'setup-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  setupWin.setMenu(null);
+  setupWin.loadFile(path.join(__dirname, 'setup.html'), { query: { note } });
+  setupWin.on('closed', () => { setupWin = null; });
+}
+
+ipcMain.handle('submit-code', async (_event, raw) => {
+  const parsed = parseFriendCode(raw);
+  if (!parsed) return { ok: false, error: 'That doesn’t look like a friend code. Paste the whole thing, starting with FB1.' };
+
+  // Make sure the server actually accepts it before saving anything.
+  try {
+    const res = await fetch(
+      `${toHttpUrl(parsed.workerUrl)}/ice?key=${encodeURIComponent(parsed.friendKey)}`,
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (res.status === 401) return { ok: false, error: 'That code isn’t valid. It may have been removed, so ask for a new one.' };
+    if (!res.ok) return { ok: false, error: `The server answered with an error (${res.status}).` };
+  } catch (e) {
+    return { ok: false, error: 'Couldn’t reach the server. Check your internet and try again.' };
+  }
+
+  try {
+    fs.mkdirSync(path.dirname(friendConfigPath()), { recursive: true });
+    fs.writeFileSync(friendConfigPath(), JSON.stringify(parsed, null, 2));
+  } catch (e) {
+    return { ok: false, error: 'Couldn’t save the code: ' + e.message };
+  }
+
+  config = parsed;
+  stopWorkerConnection();
+  connectToWorker();
+  setTimeout(() => { if (setupWin && !setupWin.isDestroyed()) setupWin.close(); }, 1500);
+  return { ok: true };
+});
+
 // Renderer reports every state change here (see preload.js reportState),
 // and we forward it out to the console if we're connected.
-ipcMain.on('state-changed', (_event, state) => {
-  sendToOwner({ type: 'state', state });
+let lastState = null; // { state, flying } — resent whenever the owner (re)connects
+ipcMain.on('state-changed', (_event, state, flying) => {
+  lastState = { state, flying: !!flying };
+  sendToOwner({ type: 'state', ...lastState });
 });
 
 // --- Ambient screen snapshots --------------------------------------------
@@ -399,15 +536,51 @@ function scheduleAmbient() {
   }, ambientIntervalMs);
 }
 
+// The spot just in front of her in screen (DIP) coordinates, as reported by
+// the overlay (renderer.js, frontPoint).
+function frontScreenPoint() {
+  if (!win || !spriteBounds || !spriteBounds.front) return null;
+  const b = win.getBounds();
+  return { x: b.x + spriteBounds.front.x, y: b.y + spriteBounds.front.y };
+}
+
+function createInteraction() {
+  interaction = new InteractionController({
+    createBackend: () => createBackend(),
+    checkSupport: () => checkSupport(),
+    screen: {
+      getCursor: () => screen.getCursorScreenPoint(),
+      // Electron works in DIPs; the input helpers want real pixels.
+      toPhysical: (p) => {
+        if (process.platform === 'win32') return screen.dipToScreenPoint(p);
+        const f = screen.getPrimaryDisplay().scaleFactor || 1;
+        return { x: p.x * f, y: p.y * f };
+      },
+      getBounds: () => screen.getPrimaryDisplay().bounds,
+    },
+    getFront: frontScreenPoint,
+    flashPoint: (ms) => send('input', { type: 'point', ms }),
+    notify: (status) => {
+      sendToOwner({ type: 'interaction', ...status });
+      send('input', { type: 'interaction-state', ...status }); // the friend's on-screen badge
+    },
+    isPaused: () => sharingPaused,
+  });
+  interaction.init();
+  setInterval(() => interaction.tick(), 16);
+}
+
 app.whenReady().then(() => {
   createOverlay();
   installDisplayMediaHandler();
+  createInteraction();
   registerDevControls();
   startHoverPolling();
   scheduleAmbient();
 
   config = loadConfig();
   if (config) connectToWorker();
+  else openSetupWindow(); // first run: ask for the friend code
 });
 
 app.on('window-all-closed', () => {
@@ -415,5 +588,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  if (interaction) interaction.shutdown(); // release any held button, stop the helper
   globalShortcut.unregisterAll();
 });
