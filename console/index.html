@@ -87,20 +87,76 @@
   #down { grid-column: 2; grid-row: 2; }
   #right { grid-column: 3; grid-row: 2; }
 
-  #pointBtn {
-    display: block;
-    margin: 14px auto 0;
-    padding: 10px 24px;
-    background: #333;
-    color: var(--text);
+  /* Control-mode switch (D-pad / Gimbal) */
+  .seg { display: flex; width: 200px; margin: 0 auto 14px; border: 1px solid #444; border-radius: 8px; overflow: hidden; }
+  .seg button { flex: 1; padding: 8px; background: #14141a; color: var(--text); border-radius: 0; }
+  .seg button.on { background: var(--accent); color: #1a1a1f; font-weight: 600; }
+
+  /* Gimbal: a round analog stick. The vector is how far/which way the knob is pushed. */
+  #gimbal {
+    position: relative; width: 176px; height: 176px; margin: 0 auto; border-radius: 50%;
+    background: radial-gradient(circle, #2c2c36 0%, #1b1b22 100%); border: 2px solid #444;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
-  #pointBtn:active { background: var(--accent); color: #1a1a1f; }
-  #pointBtn:disabled { opacity: 0.4; cursor: default; }
-  #pointBtn { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #knob {
+    position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px;
+    border-radius: 50%; background: #555; border: 2px solid #777; pointer-events: none;
+    transition: transform 0.08s;
+  }
+  #gimbal.active #knob { background: var(--accent); border-color: #fff; transition: none; }
+
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  .actions button {
+    flex: 1; padding: 10px 6px; background: #333; color: var(--text);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  .actions button:active, .actions button.on { background: var(--accent); color: #1a1a1f; }
+  .actions button.on { font-weight: 600; }
+  .actions button:disabled { opacity: 0.4; cursor: default; }
+
+  /* Interaction controls: greyed out unless the friend has allowed it (F8). */
+  .ix:disabled { opacity: 0.35; cursor: default; }
+  .ix-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 16px; font-weight: 600; }
+  .ix-note { font-size: 12px; font-weight: 400; color: var(--muted); text-align: right; }
+  #gimbal.mouse { border-color: #4a90e2; }
+  #gimbal.mouse.active #knob { background: #4a90e2; }
+  .say { display: flex; gap: 8px; margin-top: 12px; }
+  .say input { flex: 1; }
+  #sayBtn { padding: 8px 14px; background: var(--accent); color: #1a1a1f; font-weight: 600; }
+  #sayBtn:disabled, #sayInput:disabled { opacity: 0.4; cursor: default; }
 
   #stateLabel { font-weight: 600; color: var(--accent); }
 
   .panel.wide { max-width: 720px; }
+
+  /* Friend strip: one card per friend, laid out in a horizontal row (the
+     same left-to-right order the edge-walking world will use later). */
+  #strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .chip { flex: 0 0 120px; background: #14141a; border: 2px solid transparent; border-radius: 8px; padding: 6px; cursor: pointer; user-select: none; }
+  .chip.sel { border-color: var(--accent); }
+  .chip.offline { opacity: 0.55; }
+  .chip .thumb { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
+  .chip .thumb img { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .chip .tag { position: absolute; top: 3px; left: 4px; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000; }
+  .chip .meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+  .chip .st { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .selrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+  #selName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini { padding: 6px 10px; font-size: 12px; border-radius: 6px; border: 1px solid #444; background: #14141a; color: var(--text); cursor: pointer; }
+  .mini.danger { color: var(--bad); }
+  .mini:disabled { opacity: 0.4; cursor: default; }
+  .chip.add { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed #444; color: var(--muted); min-height: 88px; }
+  .chip.add .plus { font-size: 26px; line-height: 1; }
+
+  .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+  .modal { background: var(--panel, #22222a); border-radius: 10px; padding: 18px; width: 100%; max-width: 380px; }
+  .modal h3 { margin: 0 0 10px; font-size: 16px; }
+  .modal input, .modal textarea { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #14141a; color: var(--text); font: inherit; }
+  .modal textarea { font: 12px monospace; height: 92px; resize: none; word-break: break-all; }
+  .modal .row { display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end; }
+  .modal .row button { padding: 9px 14px; }
+  .modal .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  #mErr { color: var(--bad); font-size: 12px; margin-top: 8px; min-height: 1.2em; }
   .screenbox { background: #000; border-radius: 6px; overflow: hidden; min-height: 80px; }
   .screenbox video, .screenbox img { width: 100%; display: block; }
   .watch-controls { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
@@ -130,8 +186,18 @@
     <button id="connectBtn">Connect</button>
 
     <div class="status-row"><span class="dot" id="wsDot"></span><span id="wsStatus">Not connected</span></div>
-    <div class="status-row"><span class="dot" id="friendDot"></span><span id="friendStatus">Friend: unknown</span></div>
     <div class="status-row">State: <span id="stateLabel">—</span></div>
+  </div>
+
+  <div class="panel wide" id="friendsPanel" style="display:none;">
+    <div id="strip"></div>
+    <div class="selrow">
+      <span id="selName"></span>
+      <span>
+        <button class="mini" id="codeBtn">Show code</button>
+        <button class="mini danger" id="removeBtn">Remove</button>
+      </span>
+    </div>
   </div>
 
   <div class="panel wide" id="screenPanel" style="display:none;">
@@ -155,13 +221,68 @@
   </div>
 
   <div class="panel">
-    <div class="pad">
+    <div class="seg" id="modeSeg">
+      <button id="modeDpad">D-pad</button>
+      <button id="modeGimbal">Gimbal</button>
+    </div>
+
+    <div class="pad" id="dpad">
       <button id="up">↑</button>
       <button id="left">←</button>
       <button id="down">↓</button>
       <button id="right">→</button>
     </div>
-    <button id="pointBtn" disabled>Point</button>
+    <div id="gimbal" style="display:none;"><div id="knob"></div></div>
+
+    <div class="actions">
+      <button id="flightBtn" disabled>✈ Flight: off</button>
+      <button id="restBtn" disabled>Sit</button>
+    </div>
+
+    <div class="ix-head"><span>Interact</span><span class="ix-note" id="ixNote"></span></div>
+    <div class="actions">
+      <button class="ix" id="leftBtn" disabled>Left click</button>
+      <button class="ix" id="rightBtn" disabled>Right click</button>
+    </div>
+    <div class="actions">
+      <button class="ix" id="holdBtn" disabled>☐ Toggle hold</button>
+      <button class="ix" id="mouseBtn" disabled>🖱 Mouse mode</button>
+    </div>
+
+    <div class="say">
+      <input id="sayInput" maxlength="200" placeholder="Say something…" autocomplete="off" disabled />
+      <button id="sayBtn" disabled>Send</button>
+    </div>
+    <div class="say">
+      <input class="ix" id="typeInput" maxlength="200" placeholder="Type into their focused field…" autocomplete="off" disabled />
+      <button class="ix" id="typeBtn" style="padding: 8px 14px;" disabled>Type</button>
+    </div>
+    <div class="actions" style="margin-top: 8px;">
+      <button class="ix" id="keyEnter" disabled>↵ Enter</button>
+      <button class="ix" id="keyBack" disabled>⌫ Back</button>
+      <button class="ix" id="keyTab" disabled>⇥ Tab</button>
+    </div>
+  </div>
+
+  <div class="modal-back" id="modal">
+    <div class="modal" id="mAdd">
+      <h3>Add friend</h3>
+      <input id="mName" maxlength="32" placeholder="Their name" autocomplete="off" />
+      <div id="mErr"></div>
+      <div class="row">
+        <button id="mCancel">Cancel</button>
+        <button id="mConfirm" style="background: var(--accent); color: #1a1a1f; font-weight: 600;">Confirm</button>
+      </div>
+    </div>
+    <div class="modal" id="mCode" style="display:none;">
+      <h3 id="mCodeTitle">Friend code</h3>
+      <textarea id="mCodeBox" readonly></textarea>
+      <p class="hint">Send them this code. They paste it into their app once, and that’s it.</p>
+      <div class="row">
+        <button id="mCopy">Copy</button>
+        <button id="mDone" style="background: var(--accent); color: #1a1a1f; font-weight: 600;">Done</button>
+      </div>
+    </div>
   </div>
 
 <script>
@@ -171,11 +292,11 @@ const ownerTokenInput = $('ownerToken');
 const connectBtn = $('connectBtn');
 const wsDot = $('wsDot');
 const wsStatus = $('wsStatus');
-const friendDot = $('friendDot');
-const friendStatus = $('friendStatus');
 const stateLabel = $('stateLabel');
-const pointBtn = $('pointBtn');
+const friendsPanel = $('friendsPanel');
+const strip = $('strip');
 const screenPanel = $('screenPanel');
+const selNameEl = $('selName');
 const liveVideo = $('liveVideo');
 const snapshotImg = $('snapshotImg');
 const snapshotAgeEl = $('snapshotAge');
@@ -183,52 +304,121 @@ const watchBtn = $('watchBtn');
 const qualitySel = $('qualitySel');
 const fsBtn = $('fsBtn');
 const watchStatusEl = $('watchStatus');
+const flightBtn = $('flightBtn');
+const restBtn = $('restBtn');
+const sayInput = $('sayInput');
+const sayBtn = $('sayBtn');
+const modeSeg = $('modeSeg');
+const ixNote = $('ixNote');
+const leftBtn = $('leftBtn');
+const rightBtn = $('rightBtn');
+const holdBtn = $('holdBtn');
+const mouseBtn = $('mouseBtn');
+const typeInput = $('typeInput');
+const typeBtn = $('typeBtn');
+const ixEls = [...document.querySelectorAll('.ix')].filter((e) => e.tagName === 'BUTTON' || e.tagName === 'INPUT');
+const dpadEl = $('dpad');
+const gimbalEl = $('gimbal');
+const knobEl = $('knob');
+const codeBtn = $('codeBtn');
+const removeBtn = $('removeBtn');
+const modal = $('modal');
+const mAdd = $('mAdd');
+const mCode = $('mCode');
+const mName = $('mName');
+const mErr = $('mErr');
+const mConfirm = $('mConfirm');
+const mCodeBox = $('mCodeBox');
 
 workerUrlInput.value = localStorage.getItem('fluttershy_worker_url') || '';
 ownerTokenInput.value = localStorage.getItem('fluttershy_owner_token') || '';
 qualitySel.value = localStorage.getItem('fluttershy_quality') || 'medium';
 
-let ws = null;
-let connected = false;
+// --- State -----------------------------------------------------------------
+// One entry per friend, each with its OWN relay socket (the Worker keeps a
+// separate room per friend). One friend at a time is "selected": the d-pad,
+// Point button and the big screen panel all act on that friend. Only the
+// selected friend can be watched live; everyone else shows ambient snapshots
+// in the strip.
+let friends = [];
+let selected = null;
+let sessionActive = false;
+let shownSnap = null; // which snapshot the big <img> currently displays
+let sessionCfg = null; // { base, token } for the current connection
 
-// --- Screen view state -----------------------------------------------------
-// Two ways of seeing the friend's screen:
-//   live    - WebRTC video, only while you press "Watch live"
-//   ambient - a still snapshot every so often, whenever you're NOT live
-let lastSnapshotTime = null;
-let isLive = false;          // video is actually playing
-let friendOnline = false;
-let friendPaused = false;    // friend hit their kill switch (F9)
-let wantWatching = false;    // user's intent; lets us auto-resume after drops
-let pc = null;
-let sid = null;              // id of the current watch session
-let pendingIce = [];
-let remoteSet = false;
-let retries = 0;
-let retryTimer = null;
+// The dashed "+" tile at the end of the strip.
+const addChip = document.createElement('div');
+addChip.className = 'chip add';
+addChip.innerHTML = '<div class="plus">＋</div><div class="st">Add friend</div>';
 
-setInterval(() => {
-  if (isLive) { snapshotAgeEl.textContent = 'Live'; return; }
-  if (!lastSnapshotTime) { snapshotAgeEl.textContent = ''; return; }
-  const secs = Math.round((Date.now() - lastSnapshotTime) / 1000);
-  const label = secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ${secs % 60}s ago`;
-  snapshotAgeEl.textContent = `Ambient snapshot — updated ${label} (not live)`;
-}, 1000);
+// What the friend's PC last told us about remote interaction (F8 on their side).
+function newInteraction() {
+  return { allowed: false, supported: true, reason: '', held: { left: false, right: false }, mouseMode: false };
+}
 
-function setWatchStatus(text, cls) {
-  watchStatusEl.textContent = text || '';
-  watchStatusEl.className = cls || '';
+function makeFriend(id, name) {
+  const f = {
+    id, name: name || id, ws: null, wsOpen: false, online: false, paused: false, state: '—', flying: false,
+    interaction: newInteraction(),
+    snapshotSrc: '', snapshotTime: null, shownSrc: null,
+    // live-watch session
+    pc: null, sid: null, pendingIce: [], remoteSet: false,
+    isLive: false, wantWatching: false, retries: 0, retryTimer: null,
+  };
+  f.el = document.createElement('div');
+  f.el.className = 'chip offline';
+  f.el.innerHTML =
+    '<div class="thumb"><img alt=""><span class="tag"></span></div>' +
+    '<div class="meta"><span class="dot"></span><span class="nm"></span></div>' +
+    '<div class="st"></div>';
+  f.el.querySelector('.nm').textContent = f.name;
+  f.el.addEventListener('click', () => select(f));
+  return f;
+}
+
+function updateChip(f) {
+  const img = f.el.querySelector('img');
+  f.el.classList.toggle('sel', f === selected);
+  f.el.classList.toggle('offline', !f.online);
+  f.el.querySelector('.dot').className = 'dot' + (!f.wsOpen ? ' bad' : f.online ? ' ok' : '');
+  if (f.shownSrc !== f.snapshotSrc) {
+    f.shownSrc = f.snapshotSrc;
+    if (f.snapshotSrc) { img.src = f.snapshotSrc; img.style.display = 'block'; }
+    else { img.removeAttribute('src'); img.style.display = 'none'; }
+  }
+  f.el.querySelector('.tag').textContent = f.isLive ? '● LIVE' : f.paused ? '⏸' : '';
+  f.el.querySelector('.st').textContent = f.online ? f.state : (f.wsOpen ? 'offline' : 'no relay');
 }
 
 function setWsStatus(text, cls) {
   wsStatus.textContent = text;
   wsDot.className = 'dot' + (cls ? ' ' + cls : '');
 }
-function setFriendStatus(text, cls) {
-  friendStatus.textContent = text;
-  friendDot.className = 'dot' + (cls ? ' ' + cls : '');
-  pointBtn.disabled = cls !== 'ok';
+
+function updateWsStatus() {
+  if (!sessionActive) return;
+  const open = friends.filter((f) => f.wsOpen).length;
+  if (!friends.length) setWsStatus('Connected. Add your first friend with the ＋ tile.', 'ok');
+  else if (open === friends.length) setWsStatus(friends.length === 1 ? 'Connected' : `Connected (${open} friends)`, 'ok');
+  else if (open > 0) setWsStatus(`Connected to ${open} of ${friends.length}`, 'ok');
+  else setWsStatus('Connecting… (if this sticks, check URL/token)');
 }
+
+// Status line under the big screen; only meaningful for the selected friend.
+function setStatus(f, text, cls) {
+  if (f !== selected) return;
+  watchStatusEl.textContent = text || '';
+  watchStatusEl.className = cls || '';
+}
+
+setInterval(() => {
+  const f = selected;
+  if (f && f.isLive) { snapshotAgeEl.textContent = 'Live'; return; }
+  if (!f || !f.snapshotTime) { snapshotAgeEl.textContent = ''; return; }
+  const secs = Math.round((Date.now() - f.snapshotTime) / 1000);
+  const label = secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ${secs % 60}s ago`;
+  snapshotAgeEl.textContent = `Ambient snapshot — updated ${label} (not live)`;
+}, 1000);
 
 function toWsUrl(base) {
   let url = base.trim().replace(/\/$/, '');
@@ -243,17 +433,140 @@ function toHttpUrl(base) {
   return url;
 }
 
-function refreshWatchUi() {
-  const canWatch = connected && friendOnline && !friendPaused;
-  watchBtn.disabled = !canWatch;
-  watchBtn.textContent = wantWatching ? '■ Stop watching' : '▶ Watch live';
-  watchBtn.classList.toggle('live', wantWatching);
-  screenPanel.style.display = connected && friendOnline ? 'block' : 'none';
-  liveVideo.style.display = isLive ? 'block' : 'none';
-  snapshotImg.style.display = !isLive && snapshotImg.src ? 'block' : 'none';
+function send(f, payload) {
+  if (f && f.ws && f.ws.readyState === WebSocket.OPEN) f.ws.send(JSON.stringify(payload));
 }
 
-// --- WebRTC viewer ---------------------------------------------------------
+// Redraws everything that depends on which friend is selected.
+function refreshWatchUi() {
+  const f = selected;
+  const canWatch = !!f && f.wsOpen && f.online && !f.paused;
+  watchBtn.disabled = !canWatch;
+  const watching = !!f && f.wantWatching;
+  watchBtn.textContent = watching ? '■ Stop watching' : '▶ Watch live';
+  watchBtn.classList.toggle('live', watching);
+  screenPanel.style.display = f && f.wsOpen && f.online ? 'block' : 'none';
+  selNameEl.textContent = f ? f.name : '';
+  codeBtn.disabled = !f;
+  removeBtn.disabled = !f;
+  const online = !!(f && f.online);
+  flightBtn.disabled = restBtn.disabled = sayBtn.disabled = sayInput.disabled = !online;
+  renderInteraction(f);
+  flightBtn.textContent = f && f.flying ? '✈ Flight: on' : '✈ Flight: off';
+  flightBtn.classList.toggle('on', !!(f && f.flying));
+  // The rest button shows what the NEXT press does.
+  restBtn.textContent = !f ? 'Sit'
+    : f.state === 'sit' ? 'Lay down'
+    : f.state === 'lay' ? 'Sleep'
+    : f.state === 'sleep' ? 'Sleeping 💤'
+    : 'Sit';
+  stateLabel.textContent = f && f.online ? f.state : '—';
+  if (f && shownSnap !== f.snapshotSrc) {
+    shownSnap = f.snapshotSrc;
+    if (f.snapshotSrc) snapshotImg.src = f.snapshotSrc; else snapshotImg.removeAttribute('src');
+  }
+  liveVideo.style.display = f && f.isLive ? 'block' : 'none';
+  snapshotImg.style.display = f && !f.isLive && f.snapshotSrc ? 'block' : 'none';
+  friends.forEach(updateChip);
+}
+
+// --- Interaction controls ----------------------------------------------------
+let holdMode = false; // "Toggle hold": the click buttons latch instead of clicking
+
+function renderInteraction(f) {
+  const ix = f ? f.interaction : newInteraction();
+  const online = !!(f && f.online);
+  const usable = online && ix.allowed && ix.supported && !f.paused;
+  ixEls.forEach((el) => { el.disabled = !usable; });
+
+  let note = '';
+  if (online && !ix.supported) note = `Not available on ${f.name}’s PC: ${ix.reason}`;
+  else if (online && !ix.allowed) note = ix.reason ? ix.reason : `Off on ${f.name}’s PC. They can allow it with F8.`;
+  else if (online && f.paused) note = 'Sharing is paused on their PC.';
+  ixNote.textContent = note;
+
+  holdBtn.textContent = (holdMode ? '☑' : '☐') + ' Toggle hold';
+  holdBtn.classList.toggle('on', holdMode);
+  leftBtn.textContent = holdMode ? (ix.held.left ? 'Release left' : 'Hold left') : 'Left click';
+  rightBtn.textContent = holdMode ? (ix.held.right ? 'Release right' : 'Hold right') : 'Right click';
+  leftBtn.classList.toggle('on', !!ix.held.left);
+  rightBtn.classList.toggle('on', !!ix.held.right);
+  mouseBtn.textContent = ix.mouseMode ? '🖱 Mouse mode: on' : '🖱 Mouse mode';
+  mouseBtn.classList.toggle('on', !!ix.mouseMode);
+  applyControlVisibility();
+}
+
+// Which movement control is showing: normally the D-pad or the gimbal the
+// user picked; in mouse mode always the gimbal, which then drives the PC's cursor.
+function applyControlVisibility() {
+  const f = selected;
+  const mouse = !!(f && f.online && f.interaction.allowed && f.interaction.mouseMode);
+  modeSeg.style.display = mouse ? 'none' : '';
+  const showGimbal = mouse || controlMode === 'gimbal';
+  dpadEl.style.display = showGimbal ? 'none' : '';
+  gimbalEl.style.display = showGimbal ? 'block' : 'none';
+  gimbalEl.classList.toggle('mouse', mouse);
+}
+
+function interactButton(button) {
+  const f = selected;
+  if (!f) return;
+  if (holdMode) send(f, { type: 'hold', button, on: !f.interaction.held[button] });
+  else send(f, { type: 'click', button });
+}
+leftBtn.addEventListener('click', () => interactButton('left'));
+rightBtn.addEventListener('click', () => interactButton('right'));
+
+holdBtn.addEventListener('click', () => {
+  holdMode = !holdMode;
+  if (!holdMode) releaseHolds(selected); // turning the toggle off lets go of anything still held
+  renderInteraction(selected);
+});
+
+mouseBtn.addEventListener('click', () => {
+  const f = selected;
+  if (f) send(f, { type: 'mouse-mode', on: !f.interaction.mouseMode });
+});
+
+function releaseHolds(f) {
+  if (!f) return;
+  for (const b of ['left', 'right']) if (f.interaction.held[b]) send(f, { type: 'hold', button: b, on: false });
+}
+
+// A held button is a lease on their PC: keep renewing it while any is held.
+// If this page closes or the connection drops, they release it themselves.
+setInterval(() => {
+  friends.forEach((f) => { if (f.interaction.held.left || f.interaction.held.right) send(f, { type: 'interact-ping' }); });
+}, 1000);
+
+// Typing into whatever field has focus on their PC.
+function sendType() {
+  const text = typeInput.value;
+  if (!text || !selected || typeInput.disabled) return;
+  send(selected, { type: 'type', text });
+  typeInput.value = '';
+}
+typeBtn.addEventListener('click', sendType);
+typeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendType(); } });
+$('keyEnter').addEventListener('click', () => send(selected, { type: 'key', key: 'enter' }));
+$('keyBack').addEventListener('click', () => send(selected, { type: 'key', key: 'backspace' }));
+$('keyTab').addEventListener('click', () => send(selected, { type: 'key', key: 'tab' }));
+
+// --- Selecting a friend ----------------------------------------------------
+function select(f) {
+  if (f === selected) return;
+  const resume = !!(selected && selected.wantWatching); // keep watching across a switch
+  releaseDrive(); // never leave the old friend walking
+  if (selected) { releaseHolds(selected); if (selected.interaction.mouseMode) send(selected, { type: 'mouse-mode', on: false }); }
+  if (selected) stopWatch(selected, '');
+  selected = f;
+  watchStatusEl.textContent = '';
+  watchStatusEl.className = '';
+  refreshWatchUi();
+  if (resume && f.wsOpen && f.online && !f.paused) { f.retries = 0; startWatch(f); }
+}
+
+// --- WebRTC viewer (per friend) ---------------------------------------------
 function newSid() {
   const id = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
   return id.replace(/-/g, '').slice(0, 10);
@@ -270,266 +583,543 @@ async function getIceServers() {
   return [{ urls: 'stun:stun.cloudflare.com:3478' }];
 }
 
-function teardownPc() {
-  sid = null;
-  if (pc) {
-    pc.ontrack = pc.onicecandidate = pc.onconnectionstatechange = null;
-    try { pc.close(); } catch (e) {}
-    pc = null;
+function teardownPc(f) {
+  f.sid = null;
+  if (f.pc) {
+    f.pc.ontrack = f.pc.onicecandidate = f.pc.onconnectionstatechange = null;
+    try { f.pc.close(); } catch (e) {}
+    f.pc = null;
   }
-  liveVideo.srcObject = null;
-  pendingIce = [];
-  remoteSet = false;
-  isLive = false;
+  if (f === selected) liveVideo.srcObject = null;
+  f.pendingIce = [];
+  f.remoteSet = false;
+  f.isLive = false;
   refreshWatchUi();
 }
 
-function scheduleRetry(reason) {
-  if (!wantWatching) return;
-  if (retries >= 5) {
-    wantWatching = false;
-    setWatchStatus(`Gave up after several tries (${reason}).`, 'bad');
+function scheduleRetry(f, reason) {
+  if (!f.wantWatching) return;
+  if (f.retries >= 5) {
+    f.wantWatching = false;
+    setStatus(f, `Gave up after several tries (${reason}).`, 'bad');
     refreshWatchUi();
     return;
   }
-  retries++;
-  setWatchStatus(`Reconnecting… (${reason})`);
-  clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => { if (wantWatching) startWatch(); }, 1500 * retries);
+  f.retries++;
+  setStatus(f, `Reconnecting… (${reason})`);
+  clearTimeout(f.retryTimer);
+  f.retryTimer = setTimeout(() => { if (f.wantWatching && friends.includes(f)) startWatch(f); }, 1500 * f.retries);
 }
 
-async function startWatch() {
-  if (!connected || !friendOnline || friendPaused) return;
-  wantWatching = true;
-  teardownPc();
+async function startWatch(f) {
+  if (f !== selected || !f.wsOpen || !f.online || f.paused) return;
+  f.wantWatching = true;
+  teardownPc(f);
   const mySid = newSid();
-  sid = mySid;
+  f.sid = mySid;
   refreshWatchUi();
-  setWatchStatus('Asking friend’s PC to share…');
+  setStatus(f, 'Asking friend’s PC to share…');
 
   const iceServers = await getIceServers();
-  if (sid !== mySid) return; // cancelled while fetching
+  if (f.sid !== mySid) return; // cancelled while fetching
 
-  pc = new RTCPeerConnection({ iceServers });
+  const pc = new RTCPeerConnection({ iceServers });
+  f.pc = pc;
   pc.ontrack = (e) => {
+    if (f !== selected) return;
     liveVideo.srcObject = e.streams[0] || new MediaStream([e.track]);
     liveVideo.play().catch(() => {});
   };
   pc.onicecandidate = (e) => {
-    if (e.candidate) send({ type: 'rtc', sid: mySid, kind: 'ice', candidate: e.candidate.toJSON() });
+    if (e.candidate) send(f, { type: 'rtc', sid: mySid, kind: 'ice', candidate: e.candidate.toJSON() });
   };
   pc.onconnectionstatechange = () => {
-    if (!pc || sid !== mySid) return;
+    if (f.pc !== pc || f.sid !== mySid) return;
     const st = pc.connectionState;
     if (st === 'connected') {
-      isLive = true;
-      retries = 0;
-      setWatchStatus('Live', 'ok');
+      f.isLive = true;
+      f.retries = 0;
+      setStatus(f, 'Live', 'ok');
       refreshWatchUi();
     } else if (st === 'failed' || st === 'closed') {
-      teardownPc();
-      scheduleRetry('connection ' + st);
+      teardownPc(f);
+      scheduleRetry(f, 'connection ' + st);
     } else if (st === 'disconnected') {
-      setWatchStatus('Connection unstable…');
+      setStatus(f, 'Connection unstable…');
       setTimeout(() => {
-        if (pc && sid === mySid && pc.connectionState === 'disconnected') {
-          teardownPc();
-          scheduleRetry('connection lost');
+        if (f.pc === pc && f.sid === mySid && pc.connectionState === 'disconnected') {
+          teardownPc(f);
+          scheduleRetry(f, 'connection lost');
         }
       }, 6000);
     }
   };
 
-  send({ type: 'watch-start', sid: mySid, quality: qualitySel.value });
+  send(f, { type: 'watch-start', sid: mySid, quality: qualitySel.value });
 }
 
-function stopWatch(statusText) {
-  wantWatching = false;
-  retries = 0;
-  clearTimeout(retryTimer);
-  if (sid) send({ type: 'watch-stop', sid });
-  teardownPc();
-  setWatchStatus(statusText || '');
+function stopWatch(f, statusText) {
+  f.wantWatching = false;
+  f.retries = 0;
+  clearTimeout(f.retryTimer);
+  if (f.sid) send(f, { type: 'watch-stop', sid: f.sid });
+  teardownPc(f);
+  setStatus(f, statusText || '');
   refreshWatchUi();
 }
 
-async function onRtc(msg) {
-  if (!pc || msg.sid !== sid) return;
+async function onRtc(f, msg) {
+  const pc = f.pc;
+  if (!pc || msg.sid !== f.sid) return;
   if (msg.kind === 'offer') {
     await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
-    remoteSet = true;
-    for (const c of pendingIce) await pc.addIceCandidate(c).catch(() => {});
-    pendingIce = [];
+    f.remoteSet = true;
+    for (const c of f.pendingIce) await pc.addIceCandidate(c).catch(() => {});
+    f.pendingIce = [];
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    send({ type: 'rtc', sid, kind: 'answer', sdp: pc.localDescription.sdp });
-    setWatchStatus('Connecting…');
+    send(f, { type: 'rtc', sid: f.sid, kind: 'answer', sdp: pc.localDescription.sdp });
+    setStatus(f, 'Connecting…');
   } else if (msg.kind === 'ice' && msg.candidate) {
-    if (remoteSet) await pc.addIceCandidate(msg.candidate).catch(() => {});
-    else pendingIce.push(msg.candidate);
+    if (f.remoteSet) await pc.addIceCandidate(msg.candidate).catch(() => {});
+    else f.pendingIce.push(msg.candidate);
   }
 }
 
-function onWatchStatus(msg) {
-  if (msg.sid && msg.sid !== sid) return; // stale
+function onWatchStatus(f, msg) {
+  if (msg.sid && msg.sid !== f.sid) return; // stale
   if (msg.live) return; // the peer connection's own state drives "Live"
   if (msg.reason === 'paused') {
-    friendPaused = true;
-    stopWatch('Friend has paused screen sharing.');
+    f.paused = true;
+    stopWatch(f, 'Friend has paused screen sharing.');
     return;
   }
-  if (!wantWatching) return;
-  teardownPc();
-  scheduleRetry(msg.reason || 'stream ended');
+  if (!f.wantWatching) return;
+  teardownPc(f);
+  scheduleRetry(f, msg.reason || 'stream ended');
 }
 
 watchBtn.addEventListener('click', () => {
-  if (wantWatching) stopWatch('Stopped. Showing ambient snapshots again.');
-  else { retries = 0; startWatch(); }
+  const f = selected;
+  if (!f) return;
+  if (f.wantWatching) stopWatch(f, 'Stopped. Showing ambient snapshots again.');
+  else { f.retries = 0; startWatch(f); }
 });
 
 qualitySel.addEventListener('change', () => {
   localStorage.setItem('fluttershy_quality', qualitySel.value);
-  if (sid) send({ type: 'watch-quality', sid, quality: qualitySel.value });
+  if (selected && selected.sid) send(selected, { type: 'watch-quality', sid: selected.sid, quality: qualitySel.value });
 });
 
 fsBtn.addEventListener('click', () => {
-  const el = isLive ? liveVideo : snapshotImg;
+  const el = selected && selected.isLive ? liveVideo : snapshotImg;
   if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
   else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen(); // iOS video
   else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
 });
 
-// --- Relay connection ------------------------------------------------------
-connectBtn.addEventListener('click', () => {
-  if (connected) {
-    ws?.close();
-    return;
-  }
-  const base = workerUrlInput.value;
-  const token = ownerTokenInput.value;
-  if (!base || !token) {
-    setWsStatus('Enter a Worker URL and token first', 'bad');
-    return;
-  }
-  localStorage.setItem('fluttershy_worker_url', base);
-  localStorage.setItem('fluttershy_owner_token', token);
+// --- Relay connections (one socket per friend) ------------------------------
+async function fetchFriends(base, token) {
+  const r = await fetch(`${toHttpUrl(base)}/friends?token=${encodeURIComponent(token)}`);
+  if (r.status === 401) throw new Error('Invalid owner token');
+  if (!r.ok) throw new Error('Worker needs updating (no /friends endpoint)');
+  const data = await r.json();
+  return data.friends || [];
+}
 
-  const url = `${toWsUrl(base)}/connect/owner?token=${encodeURIComponent(token)}`;
-  setWsStatus('Connecting…');
-  ws = new WebSocket(url);
+function openFriend(f, base, token) {
+  const url = `${toWsUrl(base)}/connect/owner?token=${encodeURIComponent(token)}&friend=${encodeURIComponent(f.id)}`;
+  const ws = new WebSocket(url);
+  f.ws = ws;
 
   ws.onopen = () => {
-    connected = true;
-    connectBtn.textContent = 'Disconnect';
-    setWsStatus('Connected', 'ok');
-    setFriendStatus('Friend: not yet connected');
-  };
-  ws.onclose = (e) => {
-    connected = false;
-    friendOnline = false;
-    friendPaused = false;
-    connectBtn.textContent = 'Connect';
-    setWsStatus(e.code === 1006 ? 'Connection failed (check URL/token)' : 'Disconnected', 'bad');
-    setFriendStatus('Friend: unknown');
-    ws = null;
-    stopWatch('');
-    lastSnapshotTime = null;
+    if (!friends.includes(f)) return;
+    f.wsOpen = true;
+    updateWsStatus();
     refreshWatchUi();
   };
-  ws.onerror = () => setWsStatus('Connection error', 'bad');
+  ws.onclose = () => {
+    if (!friends.includes(f) || f.ws !== ws) return;
+    f.wsOpen = false;
+    f.online = false;
+    f.state = '—';
+    f.flying = false;
+    f.interaction = newInteraction();
+    f.snapshotSrc = '';
+    f.snapshotTime = null;
+    f.ws = null;
+    stopWatch(f, '');
+    if (sessionActive && friends.length && friends.every((x) => !x.wsOpen)) {
+      setWsStatus('Connection lost (check URL/token)', 'bad');
+    } else updateWsStatus();
+    refreshWatchUi();
+  };
+  ws.onerror = () => { /* onclose follows and reports it */ };
   ws.onmessage = async (event) => {
     let msg;
     try { msg = JSON.parse(event.data); } catch (e) { return; }
-    try {
-      if (msg.type === 'peer-connected' && msg.role === 'friend') {
-        friendOnline = true;
-        setFriendStatus('Friend: connected', 'ok');
-        refreshWatchUi();
-        // The friend's PC (re)connected: pick the live view back up if we were in one.
-        if (wantWatching) { retries = 0; setTimeout(() => { if (wantWatching) startWatch(); }, 1000); }
-      } else if (msg.type === 'peer-disconnected' && msg.role === 'friend') {
-        friendOnline = false;
-        setFriendStatus('Friend: disconnected', 'bad');
-        stateLabel.textContent = '—';
-        teardownPc();
-        lastSnapshotTime = null;
-        snapshotImg.removeAttribute('src');
-        if (wantWatching) setWatchStatus('Friend went offline. Will resume when they’re back.');
-        refreshWatchUi();
-      } else if (msg.type === 'state') {
-        stateLabel.textContent = msg.state;
-      } else if (msg.type === 'snapshot') {
-        if (isLive) return; // live view replaces ambient snapshots
-        snapshotImg.src = msg.data;
-        lastSnapshotTime = msg.t || Date.now();
-        refreshWatchUi();
-      } else if (msg.type === 'privacy') {
-        friendPaused = !!msg.paused;
-        if (friendPaused) {
-          if (wantWatching || isLive) stopWatch('Friend has paused screen sharing.');
-          else setWatchStatus('Friend has paused screen sharing.');
-        } else {
-          setWatchStatus('Friend resumed sharing.');
-        }
-        refreshWatchUi();
-      } else if (msg.type === 'watch-status') {
-        onWatchStatus(msg);
-      } else if (msg.type === 'rtc') {
-        await onRtc(msg);
-      }
-    } catch (e) {
-      console.error('message handling failed', msg && msg.type, e);
-    }
+    try { await handleMessage(f, msg); } catch (e) { console.error('message handling failed', msg && msg.type, e); }
   };
+}
+
+async function handleMessage(f, msg) {
+  switch (msg.type) {
+    case 'peer-connected':
+      if (msg.role !== 'friend') return;
+      f.online = true;
+      // The friend's PC (re)connected: pick the live view back up if we were in one.
+      if (f.wantWatching) {
+        f.retries = 0;
+        setTimeout(() => { if (f.wantWatching && friends.includes(f)) startWatch(f); }, 1000);
+      }
+      break;
+    case 'peer-disconnected':
+      if (msg.role !== 'friend') return;
+      f.online = false;
+      f.state = '—';
+      f.flying = false;
+      f.interaction = newInteraction();
+      teardownPc(f);
+      f.snapshotSrc = '';
+      f.snapshotTime = null;
+      if (f.wantWatching) setStatus(f, 'Friend went offline. Will resume when they’re back.');
+      break;
+    case 'state':
+      f.state = msg.state;
+      f.flying = !!msg.flying;
+      break;
+    case 'snapshot':
+      if (f.isLive) return; // live view replaces ambient snapshots
+      f.snapshotSrc = msg.data;
+      f.snapshotTime = msg.t || Date.now();
+      break;
+    case 'interaction': {
+      const wasMouse = f.interaction.mouseMode;
+      f.interaction = { ...newInteraction(), ...msg, held: { left: !!(msg.held && msg.held.left), right: !!(msg.held && msg.held.right) } };
+      if (wasMouse !== f.interaction.mouseMode && f === selected) releaseDrive(); // switch what the stick drives cleanly
+      const notes = {
+        takeover: `${f.name} moved their mouse, so control went back to them.`,
+        lease: 'Held buttons were released (the connection hiccuped).',
+        failed: f.interaction.reason,
+        unsupported: f.interaction.reason,
+      };
+      if (msg.event && notes[msg.event]) setStatus(f, notes[msg.event], msg.event === 'takeover' ? '' : 'bad');
+      break;
+    }
+    case 'privacy':
+      f.paused = !!msg.paused;
+      if (f.paused) {
+        if (f.wantWatching || f.isLive) stopWatch(f, 'Friend has paused screen sharing.');
+        else setStatus(f, 'Friend has paused screen sharing.');
+      } else setStatus(f, 'Friend resumed sharing.');
+      break;
+    case 'watch-status':
+      onWatchStatus(f, msg);
+      break;
+    case 'rtc':
+      await onRtc(f, msg);
+      return;
+    default:
+      return;
+  }
+  refreshWatchUi();
+}
+
+function disconnectAll() {
+  releaseDrive();
+  friends.forEach((f) => { releaseHolds(f); if (f.interaction.mouseMode) send(f, { type: 'mouse-mode', on: false }); });
+  sessionActive = false;
+  const old = friends;
+  friends = [];
+  selected = null;
+  old.forEach((f) => {
+    f.wantWatching = false;
+    clearTimeout(f.retryTimer);
+    if (f.sid) send(f, { type: 'watch-stop', sid: f.sid });
+    if (f.pc) { try { f.pc.close(); } catch (e) {} f.pc = null; }
+    if (f.ws) { try { f.ws.close(); } catch (e) {} f.ws = null; }
+  });
+  liveVideo.srcObject = null;
+  shownSnap = null;
+  old.forEach((f) => f.el.remove());
+  addChip.remove();
+  friendsPanel.style.display = 'none';
+  watchStatusEl.textContent = '';
+  connectBtn.textContent = 'Connect';
+  setWsStatus('Disconnected', 'bad');
+  refreshWatchUi();
+}
+
+connectBtn.addEventListener('click', async () => {
+  if (sessionActive) { disconnectAll(); return; }
+  const base = workerUrlInput.value;
+  const token = ownerTokenInput.value;
+  if (!base || !token) { setWsStatus('Enter a Worker URL and token first', 'bad'); return; }
+  localStorage.setItem('fluttershy_worker_url', base);
+  localStorage.setItem('fluttershy_owner_token', token);
+
+  setWsStatus('Loading friends…');
+  let list;
+  try { list = await fetchFriends(base, token); }
+  catch (e) { setWsStatus(e.message || 'Could not reach the Worker', 'bad'); return; }
+  sessionCfg = { base, token };
+
+  sessionActive = true;
+  connectBtn.textContent = 'Disconnect';
+  friends = list.map((x) => makeFriend(x.id, x.name));
+  friends.forEach((f) => strip.appendChild(f.el));
+  strip.appendChild(addChip);
+  friendsPanel.style.display = 'block';
+  selected = friends[0] || null;
+  if (!friends.length) setWsStatus('Connected. Add your first friend with the ＋ tile.', 'ok');
+  else setWsStatus('Connecting…');
+  refreshWatchUi();
+  friends.forEach((f) => openFriend(f, base, token));
 });
 
-function send(payload) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+// --- Adding / removing friends ----------------------------------------------
+async function api(path, body) {
+  const r = await fetch(`${toHttpUrl(sessionCfg.base)}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionCfg.token },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+
+function addFriendLocal(id, name) {
+  const f = makeFriend(id, name);
+  friends.push(f);
+  strip.insertBefore(f.el, addChip);
+  if (!selected) selected = f;
+  refreshWatchUi();
+  updateWsStatus();
+  openFriend(f, sessionCfg.base, sessionCfg.token);
+  return f;
+}
+
+function removeFriendLocal(f) {
+  friends = friends.filter((x) => x !== f);
+  f.wantWatching = false;
+  clearTimeout(f.retryTimer);
+  if (f.pc) { try { f.pc.close(); } catch (e) {} f.pc = null; }
+  if (f.ws) { try { f.ws.close(); } catch (e) {} f.ws = null; }
+  f.el.remove();
+  if (selected === f) {
+    selected = friends[0] || null;
+    liveVideo.srcObject = null;
+    shownSnap = null;
+    watchStatusEl.textContent = '';
+  }
+  refreshWatchUi();
+  updateWsStatus();
+}
+
+function showModal(view) {
+  mAdd.style.display = view === 'add' ? 'block' : 'none';
+  mCode.style.display = view === 'code' ? 'block' : 'none';
+  modal.style.display = 'flex';
+}
+function closeModal() { modal.style.display = 'none'; }
+
+function showCode(name, code) {
+  $('mCodeTitle').textContent = `Friend code for ${name}`;
+  mCodeBox.value = code;
+  showModal('code');
+}
+
+addChip.addEventListener('click', () => {
+  mName.value = '';
+  mErr.textContent = '';
+  mConfirm.disabled = false;
+  showModal('add');
+  mName.focus();
+});
+$('mCancel').addEventListener('click', closeModal);
+$('mDone').addEventListener('click', closeModal);
+mName.addEventListener('keydown', (e) => { if (e.key === 'Enter') mConfirm.click(); });
+
+mConfirm.addEventListener('click', async () => {
+  const name = mName.value.trim();
+  if (!name) { mErr.textContent = 'Enter a name first'; return; }
+  mConfirm.disabled = true;
+  mErr.textContent = '';
+  try {
+    const r = await api('/friends/add', { name });
+    addFriendLocal(r.id, r.name);
+    showCode(r.name, r.code);
+  } catch (e) {
+    mErr.textContent = e.message;
+  } finally {
+    mConfirm.disabled = false;
+  }
+});
+
+$('mCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(mCodeBox.value); $('mCopy').textContent = 'Copied!'; }
+  catch (e) { mCodeBox.select(); document.execCommand && document.execCommand('copy'); $('mCopy').textContent = 'Copied!'; }
+  setTimeout(() => { $('mCopy').textContent = 'Copy'; }, 1500);
+});
+
+codeBtn.addEventListener('click', async () => {
+  const f = selected;
+  if (!f) return;
+  try { showCode(f.name, (await api('/friends/code', { id: f.id })).code); }
+  catch (e) { setStatus(f, e.message, 'bad'); }
+});
+
+removeBtn.addEventListener('click', async () => {
+  const f = selected;
+  if (!f) return;
+  if (!confirm(`Remove ${f.name}? Their code stops working immediately.`)) return;
+  try {
+    await api('/friends/remove', { id: f.id });
+    removeFriendLocal(f);
+  } catch (e) {
+    alert(e.message);
+  }
+});
+
+// --- Movement controls -------------------------------------------------------
+// Both control styles feed one "drive" vector: x right = +, y up = +, each
+// -1..1. While it's non-zero the console streams {type:'move', x, y} about 12
+// times a second; that doubles as a keep-alive, and the friend's app stops her
+// by itself if it ever goes quiet. Releasing sends a final zero vector.
+// D-pad sends -1/0/1 per axis; the gimbal sends analog values, so pushing it
+// further makes her go faster.
+const DRIVE_SEND_MS = 80;
+const DRIVE_DEADZONE = 0.12;
+const drive = { target: null, type: 'move', x: 0, y: 0, timer: null };
+
+function sendDrive() {
+  if (drive.target) send(drive.target, { type: drive.type, x: +drive.x.toFixed(3), y: +drive.y.toFixed(3) });
+}
+
+function setDrive(x, y, immediate) {
+  if (Math.hypot(x, y) < DRIVE_DEADZONE) { x = 0; y = 0; }
+  drive.x = x;
+  drive.y = y;
+  if (x !== 0 || y !== 0) {
+    if (!drive.target) {
+      drive.target = selected; // a held control always stays with the friend it started on
+      // In mouse mode the stick drives their cursor ('cursor'), otherwise her ('move').
+      drive.type = selected && selected.interaction.mouseMode ? 'cursor' : 'move';
+    }
+    if (!drive.target) return;
+    if (!drive.timer) {
+      sendDrive();
+      drive.timer = setInterval(sendDrive, DRIVE_SEND_MS);
+    } else if (immediate) sendDrive();
+  } else {
+    if (drive.timer) { clearInterval(drive.timer); drive.timer = null; }
+    if (drive.target) { sendDrive(); drive.target = null; } // the final "stop"
   }
 }
 
-// Press-and-hold controls, via Pointer Events — one unified event model
-// for mouse, touch, and pen instead of separate mouse/touch handlers,
-// which is the more reliable approach on mobile browsers (iOS Safari in
-// particular can be inconsistent with plain touch events). Pointer capture
-// means we keep getting the "up" event even if a finger slides off the
-// button mid-press, so a held direction can't get stuck.
-function bindHold(el, axis, dir) {
-  let active = false;
-  const start = (e) => {
-    e.preventDefault();
-    if (active) return;
-    active = true;
-    el.setPointerCapture?.(e.pointerId);
-    send({ type: 'moveStart', axis, dir });
-  };
-  const stop = (e) => {
-    if (!active) return;
-    active = false;
-    send({ type: 'moveStop', axis });
-  };
-  el.addEventListener('pointerdown', start);
-  el.addEventListener('pointerup', stop);
-  el.addEventListener('pointercancel', stop);
-  el.addEventListener('pointerleave', stop);
-  el.addEventListener('contextmenu', (e) => e.preventDefault()); // block long-press menu
+// ---- D-pad ----
+const held = { up: false, down: false, left: false, right: false };
+function dpadUpdate() {
+  setDrive((held.right ? 1 : 0) - (held.left ? 1 : 0), (held.up ? 1 : 0) - (held.down ? 1 : 0), true);
 }
 
-bindHold($('left'), 'x', -1);
-bindHold($('right'), 'x', 1);
-bindHold($('up'), 'y', 1);
-bindHold($('down'), 'y', -1);
+// Pointer Events: one model for mouse, touch and pen. Pointer capture keeps
+// the release event coming even if a finger slides off the button, so a
+// direction can't get stuck. (No pointerleave on purpose: it can fire early
+// on some mobile browsers and let go of a button that is still held.)
+function bindHold(el, key) {
+  const release = () => { if (held[key]) { held[key] = false; dpadUpdate(); } };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    held[key] = true;
+    dpadUpdate();
+  });
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('lostpointercapture', release);
+  el.addEventListener('contextmenu', (e) => e.preventDefault()); // block long-press menu
+}
+bindHold($('up'), 'up');
+bindHold($('down'), 'down');
+bindHold($('left'), 'left');
+bindHold($('right'), 'right');
 
-pointBtn.addEventListener('click', () => send({ type: 'point' }));
-
-window.addEventListener('blur', () => {
-  // safety: release both axes if the browser tab/window loses focus
-  // mid-hold (e.g. alt-tabbing away) so she doesn't get stuck moving.
-  send({ type: 'moveStop', axis: 'x' });
-  send({ type: 'moveStop', axis: 'y' });
+// ---- Gimbal ----
+let gimbalPointer = null;
+function gimbalFromEvent(e) {
+  const r = gimbalEl.getBoundingClientRect();
+  const travel = r.width / 2 - 32; // how far the knob can move from center
+  let dx = (e.clientX - (r.left + r.width / 2)) / travel;
+  let dy = (e.clientY - (r.top + r.height / 2)) / travel;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  knobEl.style.transform = `translate(${dx * travel}px, ${dy * travel}px)`;
+  setDrive(dx, -dy); // screen y grows downward, her y grows upward
+}
+function gimbalEnd(e) {
+  if (e && e.pointerId !== gimbalPointer) return;
+  gimbalPointer = null;
+  gimbalEl.classList.remove('active');
+  knobEl.style.transform = 'translate(0px, 0px)';
+  setDrive(0, 0);
+}
+gimbalEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  gimbalPointer = e.pointerId;
+  try { gimbalEl.setPointerCapture(e.pointerId); } catch (err) {}
+  gimbalEl.classList.add('active');
+  gimbalFromEvent(e);
 });
+gimbalEl.addEventListener('pointermove', (e) => { if (e.pointerId === gimbalPointer) gimbalFromEvent(e); });
+gimbalEl.addEventListener('pointerup', gimbalEnd);
+gimbalEl.addEventListener('pointercancel', gimbalEnd);
+gimbalEl.addEventListener('lostpointercapture', gimbalEnd);
+gimbalEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---- D-pad / Gimbal switch (remembered) ----
+function releaseDrive() {
+  held.up = held.down = held.left = held.right = false;
+  gimbalEnd(null);
+  setDrive(0, 0);
+}
+let controlMode = 'dpad';
+function setControlMode(mode) {
+  releaseDrive();
+  controlMode = mode;
+  localStorage.setItem('fluttershy_control_mode', mode);
+  applyControlVisibility();
+  $('modeDpad').classList.toggle('on', mode === 'dpad');
+  $('modeGimbal').classList.toggle('on', mode === 'gimbal');
+}
+$('modeDpad').addEventListener('click', () => setControlMode('dpad'));
+$('modeGimbal').addEventListener('click', () => setControlMode('gimbal'));
+setControlMode(localStorage.getItem('fluttershy_control_mode') === 'gimbal' ? 'gimbal' : 'dpad');
+
+// ---- Action buttons ----
+// Flight is sent as an explicit on/off (not a blind toggle) so a repeated or
+// delayed press can't flip it the wrong way; the friend reports the real
+// state back and the button follows that.
+flightBtn.addEventListener('click', () => {
+  if (selected) send(selected, { type: 'flight', on: !selected.flying });
+});
+// One press = one step: sit -> lay down -> sleep. Moving resets her to idle.
+restBtn.addEventListener('click', () => send(selected, { type: 'rest' }));
+
+// ---- Message box ----
+function sendSay() {
+  const text = sayInput.value.trim();
+  if (!text || !selected || !selected.online) return;
+  send(selected, { type: 'say', text });
+  sayInput.value = '';
+}
+sayBtn.addEventListener('click', sendSay);
+sayInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendSay(); } });
+
+// Safety: let go of everything if the tab loses focus mid-hold (e.g. alt-tab),
+// so she doesn't keep walking.
+window.addEventListener('blur', releaseDrive);
 </script>
 </body>
 </html>
