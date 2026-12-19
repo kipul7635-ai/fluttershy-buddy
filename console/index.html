@@ -120,6 +120,24 @@
   .ix-note { font-size: 12px; font-weight: 400; color: var(--muted); text-align: right; }
   #gimbal.mouse { border-color: #4a90e2; }
   #gimbal.mouse.active #knob { background: #4a90e2; }
+  /* Chat with the selected friend, right under the screen view */
+  .chat-title { font-weight: 600; margin-bottom: 8px; }
+  #chatLog { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
+  .cmsg { max-width: 82%; padding: 6px 10px; border-radius: 12px; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; }
+  .cmsg.mine { align-self: flex-end; background: var(--accent); color: #1a1a1f; border-bottom-right-radius: 4px; }
+  .cmsg.theirs { align-self: flex-start; background: #343440; border-bottom-left-radius: 4px; }
+  #chatEmpty { color: var(--muted); font-size: 12px; }
+  #chatToast { display: none; position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 8px 12px; border-radius: 10px;
+    background: rgba(20, 20, 26, 0.88); color: #fff; font-size: 14px; pointer-events: none; overflow-wrap: anywhere; }
+
+  /* On-screen keyboard */
+  #kbRows { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .kbrow { display: flex; gap: 4px; margin-bottom: 4px; min-width: 520px; }
+  .kbkey { flex: 1 1 0; min-width: 0; padding: 10px 0; font-size: 13px; background: #333; color: var(--text); border-radius: 6px;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+  .kbkey:active, .kbkey.on { background: var(--accent); color: #1a1a1f; }
+  #kbPanel.locked { opacity: 0.35; pointer-events: none; }
+  #kbHint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
   .say { display: flex; gap: 8px; margin-top: 12px; }
   .say input { flex: 1; }
   #sayBtn { padding: 8px 14px; background: var(--accent); color: #1a1a1f; font-weight: 600; }
@@ -132,7 +150,7 @@
   /* Friend strip: one card per friend, laid out in a horizontal row (the
      same left-to-right order the edge-walking world will use later). */
   #strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
-  .chip { flex: 0 0 120px; background: #14141a; border: 2px solid transparent; border-radius: 8px; padding: 6px; cursor: pointer; user-select: none; }
+  .chip { position: relative; flex: 0 0 120px; background: #14141a; border: 2px solid transparent; border-radius: 8px; padding: 6px; cursor: pointer; user-select: none; }
   .chip.sel { border-color: var(--accent); }
   .chip.offline { opacity: 0.55; }
   .chip .thumb { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; overflow: hidden; }
@@ -145,6 +163,8 @@
   .mini { padding: 6px 10px; font-size: 12px; border-radius: 6px; border: 1px solid #444; background: #14141a; color: var(--text); cursor: pointer; }
   .mini.danger { color: var(--bad); }
   .mini:disabled { opacity: 0.4; cursor: default; }
+  .chip .unread { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 9px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; display: none; align-items: center; justify-content: center; }
   .chip.add { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed #444; color: var(--muted); min-height: 88px; }
   .chip.add .plus { font-size: 26px; line-height: 1; }
 
@@ -157,7 +177,7 @@
   .modal .row button { padding: 9px 14px; }
   .modal .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
   #mErr { color: var(--bad); font-size: 12px; margin-top: 8px; min-height: 1.2em; }
-  .screenbox { background: #000; border-radius: 6px; overflow: hidden; min-height: 80px; }
+  .screenbox { position: relative; background: #000; border-radius: 6px; overflow: hidden; min-height: 80px; }
   .screenbox video, .screenbox img { width: 100%; display: block; }
   .watch-controls { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
   #watchBtn { flex: 1; padding: 10px; background: var(--accent); color: #1a1a1f; font-weight: 600; }
@@ -204,6 +224,7 @@
     <div class="screenbox">
       <video id="liveVideo" autoplay playsinline muted style="display:none;"></video>
       <img id="snapshotImg" style="display:none;" alt="ambient snapshot of friend's screen" />
+      <div id="chatToast"></div>
     </div>
     <div class="status-row" style="margin-top:8px;">
       <span id="snapshotAge" style="color: var(--muted); font-size: 12px;"></span>
@@ -218,6 +239,15 @@
       <button id="fsBtn" title="Fullscreen">⛶</button>
     </div>
     <div id="watchStatus"></div>
+  </div>
+
+  <div class="panel wide" id="chatPanel" style="display:none;">
+    <div class="chat-title" id="chatTitle">Chat</div>
+    <div id="chatLog"></div>
+    <div class="say">
+      <input id="chatInput" maxlength="200" placeholder="Reply…" autocomplete="off" />
+      <button id="chatSend">Send</button>
+    </div>
   </div>
 
   <div class="panel">
@@ -249,6 +279,11 @@
       <button class="ix" id="mouseBtn" disabled>🖱 Mouse mode</button>
     </div>
 
+    <div class="actions">
+      <button class="ix" id="kbBtn" disabled>⌨ Keyboard</button>
+      <button class="ix" id="kbCapBtn" disabled>⌨ Capture keys</button>
+    </div>
+
     <div class="say">
       <input id="sayInput" maxlength="200" placeholder="Say something…" autocomplete="off" disabled />
       <button id="sayBtn" disabled>Send</button>
@@ -262,6 +297,11 @@
       <button class="ix" id="keyBack" disabled>⌫ Back</button>
       <button class="ix" id="keyTab" disabled>⇥ Tab</button>
     </div>
+  </div>
+
+  <div class="panel wide" id="kbPanel" style="display:none;">
+    <div id="kbRows"></div>
+    <p id="kbHint">Tap a modifier (⇧ Ctrl Alt Win) to latch it for the next key. Hold a key to repeat it. “Capture keys” sends your real keyboard instead (needs a hardware keyboard in this browser tab).</p>
   </div>
 
   <div class="modal-back" id="modal">
@@ -316,6 +356,15 @@ const holdBtn = $('holdBtn');
 const mouseBtn = $('mouseBtn');
 const typeInput = $('typeInput');
 const typeBtn = $('typeBtn');
+const chatPanel = $('chatPanel');
+const chatTitle = $('chatTitle');
+const chatLog = $('chatLog');
+const chatInput = $('chatInput');
+const chatSendBtn = $('chatSend');
+const chatToast = $('chatToast');
+const kbBtn = $('kbBtn');
+const kbCapBtn = $('kbCapBtn');
+const kbPanel = $('kbPanel');
 const ixEls = [...document.querySelectorAll('.ix')].filter((e) => e.tagName === 'BUTTON' || e.tagName === 'INPUT');
 const dpadEl = $('dpad');
 const gimbalEl = $('gimbal');
@@ -343,6 +392,9 @@ qualitySel.value = localStorage.getItem('fluttershy_quality') || 'medium';
 let friends = [];
 let selected = null;
 let sessionActive = false;
+let kbCapture = false;        // forwarding my real keyboard to the selected friend
+const capHeld = new Map();    // key code -> friend, for keys currently held in capture mode
+const kbMods = new Set();     // on-screen modifiers latched for the next key
 let shownSnap = null; // which snapshot the big <img> currently displays
 let sessionCfg = null; // { base, token } for the current connection
 
@@ -360,6 +412,7 @@ function makeFriend(id, name) {
   const f = {
     id, name: name || id, ws: null, wsOpen: false, online: false, paused: false, state: '—', flying: false,
     interaction: newInteraction(),
+    chat: [], unread: 0,
     snapshotSrc: '', snapshotTime: null, shownSrc: null,
     // live-watch session
     pc: null, sid: null, pendingIce: [], remoteSet: false,
@@ -370,7 +423,7 @@ function makeFriend(id, name) {
   f.el.innerHTML =
     '<div class="thumb"><img alt=""><span class="tag"></span></div>' +
     '<div class="meta"><span class="dot"></span><span class="nm"></span></div>' +
-    '<div class="st"></div>';
+    '<div class="st"></div><span class="unread"></span>';
   f.el.querySelector('.nm').textContent = f.name;
   f.el.addEventListener('click', () => select(f));
   return f;
@@ -387,6 +440,9 @@ function updateChip(f) {
     else { img.removeAttribute('src'); img.style.display = 'none'; }
   }
   f.el.querySelector('.tag').textContent = f.isLive ? '● LIVE' : f.paused ? '⏸' : '';
+  const badge = f.el.querySelector('.unread');
+  badge.textContent = f.unread;
+  badge.style.display = f.unread ? 'flex' : 'none';
   f.el.querySelector('.st').textContent = f.online ? f.state : (f.wsOpen ? 'offline' : 'no relay');
 }
 
@@ -452,6 +508,7 @@ function refreshWatchUi() {
   const online = !!(f && f.online);
   flightBtn.disabled = restBtn.disabled = sayBtn.disabled = sayInput.disabled = !online;
   renderInteraction(f);
+  renderChat();
   flightBtn.textContent = f && f.flying ? '✈ Flight: on' : '✈ Flight: off';
   flightBtn.classList.toggle('on', !!(f && f.flying));
   // The rest button shows what the NEXT press does.
@@ -473,11 +530,17 @@ function refreshWatchUi() {
 // --- Interaction controls ----------------------------------------------------
 let holdMode = false; // "Toggle hold": the click buttons latch instead of clicking
 
+function ixUsable(f) {
+  return !!(f && f.online && f.interaction.allowed && f.interaction.supported && !f.paused);
+}
+
 function renderInteraction(f) {
   const ix = f ? f.interaction : newInteraction();
   const online = !!(f && f.online);
-  const usable = online && ix.allowed && ix.supported && !f.paused;
+  const usable = ixUsable(f);
   ixEls.forEach((el) => { el.disabled = !usable; });
+  kbPanel.classList.toggle('locked', !usable);
+  if (!usable && kbCapture) setKbCapture(false); // permission went away: stop forwarding
 
   let note = '';
   if (online && !ix.supported) note = `Not available on ${f.name}’s PC: ${ix.reason}`;
@@ -536,7 +599,10 @@ function releaseHolds(f) {
 // A held button is a lease on their PC: keep renewing it while any is held.
 // If this page closes or the connection drops, they release it themselves.
 setInterval(() => {
-  friends.forEach((f) => { if (f.interaction.held.left || f.interaction.held.right) send(f, { type: 'interact-ping' }); });
+  const keyFriends = new Set(capHeld.values());
+  friends.forEach((f) => {
+    if (f.interaction.held.left || f.interaction.held.right || keyFriends.has(f)) send(f, { type: 'interact-ping' });
+  });
 }, 1000);
 
 // Typing into whatever field has focus on their PC.
@@ -552,14 +618,136 @@ $('keyEnter').addEventListener('click', () => send(selected, { type: 'key', key:
 $('keyBack').addEventListener('click', () => send(selected, { type: 'key', key: 'backspace' }));
 $('keyTab').addEventListener('click', () => send(selected, { type: 'key', key: 'tab' }));
 
+// --- Full keyboard ----------------------------------------------------------
+// On-screen keyboard (tap = one key press, modifiers latch for the next key,
+// holding a key repeats it) plus "Capture keys", which forwards a real
+// keyboard's key-down/key-up one-to-one. Key names are DOM KeyboardEvent.code
+// values; the friend's app only accepts the ones it knows.
+const MOD_CODES = new Set(['ShiftLeft', 'ControlLeft', 'AltLeft', 'MetaLeft']);
+const kbButtons = {}; // code -> [button elements], so every ⇧ lights up together
+
+function buildKeyboard() {
+  const letters = (str) => [...str].map((c) => [c, 'Key' + c.toUpperCase()]);
+  const rows = [
+    [['Esc', 'Escape'], ...Array.from({ length: 12 }, (_, i) => ['F' + (i + 1), 'F' + (i + 1)])],
+    [['`', 'Backquote'], ...[...'1234567890'].map((d) => [d, 'Digit' + d]), ['-', 'Minus'], ['=', 'Equal'], ['⌫', 'Backspace', 2]],
+    [['Tab', 'Tab', 1.5], ...letters('qwertyuiop'), ['[', 'BracketLeft'], [']', 'BracketRight'], ['\\', 'Backslash', 1.5]],
+    [['Caps', 'CapsLock', 1.8], ...letters('asdfghjkl'), [';', 'Semicolon'], ["'", 'Quote'], ['Enter', 'Enter', 2.2]],
+    [['⇧', 'ShiftLeft', 2.4], ...letters('zxcvbnm'), [',', 'Comma'], ['.', 'Period'], ['/', 'Slash'], ['⇧', 'ShiftLeft', 2.4]],
+    [['Ctrl', 'ControlLeft', 1.4], ['Win', 'MetaLeft', 1.4], ['Alt', 'AltLeft', 1.4], ['Space', 'Space', 6], ['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight']],
+    [['Ins', 'Insert'], ['Del', 'Delete'], ['Home', 'Home'], ['End', 'End'], ['PgUp', 'PageUp'], ['PgDn', 'PageDown']],
+  ];
+  const host = $('kbRows');
+  rows.forEach((row) => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'kbrow';
+    row.forEach(([label, code, width]) => {
+      const b = document.createElement('button');
+      b.className = 'kbkey';
+      b.textContent = label;
+      b.style.flexGrow = String(width || 1);
+      (kbButtons[code] = kbButtons[code] || []).push(b);
+      bindKey(b, code);
+      rowEl.appendChild(b);
+    });
+    host.appendChild(rowEl);
+  });
+}
+
+function updateModLights() {
+  MOD_CODES.forEach((c) => (kbButtons[c] || []).forEach((b) => b.classList.toggle('on', kbMods.has(c))));
+}
+
+function kbTap(code) {
+  const f = selected;
+  if (!ixUsable(f)) return;
+  if (MOD_CODES.has(code)) { // modifiers latch for the next key instead of firing on their own
+    if (kbMods.has(code)) kbMods.delete(code); else kbMods.add(code);
+    updateModLights();
+    return;
+  }
+  send(f, { type: 'keytap', key: code, mods: [...kbMods] });
+  if (kbMods.size) { kbMods.clear(); updateModLights(); }
+}
+
+function bindKey(el, code) {
+  let delay = null;
+  let repeat = null;
+  const stop = () => { clearTimeout(delay); clearInterval(repeat); delay = repeat = null; };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    kbTap(code);
+    if (!MOD_CODES.has(code)) {
+      delay = setTimeout(() => { repeat = setInterval(() => kbTap(code), 55); }, 450); // hold = repeat
+    }
+  });
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('lostpointercapture', stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+buildKeyboard();
+
+let kbOpen = false;
+kbBtn.addEventListener('click', () => {
+  kbOpen = !kbOpen;
+  kbPanel.style.display = kbOpen ? 'block' : 'none';
+  kbBtn.classList.toggle('on', kbOpen);
+});
+
+// Capture: my real keyboard drives their PC while this is on. Typing into the
+// console's own text boxes is never captured.
+function releaseKeys() {
+  for (const [code, f] of capHeld) send(f, { type: 'keyev', key: code, down: false });
+  capHeld.clear();
+}
+function setKbCapture(on) {
+  kbCapture = on;
+  if (!on) releaseKeys();
+  kbCapBtn.classList.toggle('on', on);
+  kbCapBtn.textContent = on ? '⌨ Capturing keys' : '⌨ Capture keys';
+}
+kbCapBtn.addEventListener('click', () => setKbCapture(!kbCapture));
+
+const isTextField = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+document.addEventListener('keydown', (e) => {
+  if (!kbCapture || isTextField(e.target)) return;
+  const f = capHeld.get(e.code) || selected; // a held key always releases on the friend it started on
+  if (!ixUsable(f)) return;
+  e.preventDefault();
+  capHeld.set(e.code, f);
+  send(f, { type: 'keyev', key: e.code, down: true });
+});
+document.addEventListener('keyup', (e) => {
+  if (!kbCapture) return;
+  const f = capHeld.get(e.code);
+  if (!f) return;
+  e.preventDefault();
+  capHeld.delete(e.code);
+  send(f, { type: 'keyev', key: e.code, down: false });
+});
+window.addEventListener('blur', releaseKeys); // never leave a key held if this tab loses focus
+
+// Tell a friend whether I'm "with" them right now. She only appears on the
+// screen of the friend that's selected (and only while I'm connected).
+function sendHere(f) {
+  send(f, { type: 'here', on: f === selected });
+}
+
 // --- Selecting a friend ----------------------------------------------------
 function select(f) {
   if (f === selected) return;
   const resume = !!(selected && selected.wantWatching); // keep watching across a switch
+  releaseKeys();
   releaseDrive(); // never leave the old friend walking
   if (selected) { releaseHolds(selected); if (selected.interaction.mouseMode) send(selected, { type: 'mouse-mode', on: false }); }
   if (selected) stopWatch(selected, '');
+  const previous = selected;
   selected = f;
+  f.unread = 0;
+  if (previous) sendHere(previous); // she leaves their screen...
+  sendHere(f);                      // ...and appears on this one
   watchStatusEl.textContent = '';
   watchStatusEl.className = '';
   refreshWatchUi();
@@ -772,6 +960,7 @@ async function handleMessage(f, msg) {
         f.retries = 0;
         setTimeout(() => { if (f.wantWatching && friends.includes(f)) startWatch(f); }, 1000);
       }
+      sendHere(f); // tell them whether I'm "with" them (she only appears on that friend's screen)
       break;
     case 'peer-disconnected':
       if (msg.role !== 'friend') return;
@@ -792,6 +981,18 @@ async function handleMessage(f, msg) {
       if (f.isLive) return; // live view replaces ambient snapshots
       f.snapshotSrc = msg.data;
       f.snapshotTime = msg.t || Date.now();
+      break;
+    case 'chat': {
+      const text = String(msg.text || '').slice(0, 300);
+      if (!text) break;
+      f.chat.push({ from: 'them', text, t: msg.t || Date.now() });
+      if (f === selected) showToast(f, text);
+      else f.unread++;
+      break;
+    }
+    case 'chat-history':
+      // Their chat window keeps the whole conversation; mirror it here.
+      f.chat = (msg.items || []).map((m) => ({ from: m.from === 'owner' ? 'me' : 'them', text: String(m.text || ''), t: m.t }));
       break;
     case 'interaction': {
       const wasMouse = f.interaction.mouseMode;
@@ -826,7 +1027,9 @@ async function handleMessage(f, msg) {
 }
 
 function disconnectAll() {
+  releaseKeys();
   releaseDrive();
+  friends.forEach((f) => send(f, { type: 'here', on: false })); // she leaves every screen
   friends.forEach((f) => { releaseHolds(f); if (f.interaction.mouseMode) send(f, { type: 'mouse-mode', on: false }); });
   sessionActive = false;
   const old = friends;
@@ -897,6 +1100,7 @@ function addFriendLocal(id, name) {
   refreshWatchUi();
   updateWsStatus();
   openFriend(f, sessionCfg.base, sessionCfg.token);
+  if (selected === f) sendHere(f);
   return f;
 }
 
@@ -909,6 +1113,7 @@ function removeFriendLocal(f) {
   f.el.remove();
   if (selected === f) {
     selected = friends[0] || null;
+    if (selected) sendHere(selected);
     liveVideo.srcObject = null;
     shownSnap = null;
     watchStatusEl.textContent = '';
@@ -1107,15 +1312,59 @@ flightBtn.addEventListener('click', () => {
 // One press = one step: sit -> lay down -> sleep. Moving resets her to idle.
 restBtn.addEventListener('click', () => send(selected, { type: 'rest' }));
 
-// ---- Message box ----
-function sendSay() {
-  const text = sayInput.value.trim();
-  if (!text || !selected || !selected.online) return;
-  send(selected, { type: 'say', text });
-  sayInput.value = '';
+// ---- Messages & chat ----
+// A message shows as a bubble above her AND lands in the friend's chat history.
+// Friends can write back with F7 on their PC; their messages show up in the
+// chat panel right under the screen view (and as a toast on top of it).
+function sayText(text) {
+  const f = selected;
+  text = String(text || '').trim();
+  if (!text || !f || !f.online) return false;
+  send(f, { type: 'say', text });
+  f.chat.push({ from: 'me', text: text.slice(0, 300), t: Date.now() });
+  renderChat();
+  return true;
 }
+function sendSay() { if (sayText(sayInput.value)) sayInput.value = ''; }
 sayBtn.addEventListener('click', sendSay);
 sayInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendSay(); } });
+function sendChatReply() { if (sayText(chatInput.value)) chatInput.value = ''; }
+chatSendBtn.addEventListener('click', sendChatReply);
+chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendChatReply(); } });
+
+let chatRendered = { f: null, n: -1 };
+function renderChat() {
+  const f = selected;
+  const show = !!(f && f.wsOpen && f.online);
+  chatPanel.style.display = show ? 'block' : 'none';
+  chatInput.disabled = chatSendBtn.disabled = !show;
+  if (!f) return;
+  chatTitle.textContent = `Chat with ${f.name}`;
+  if (chatRendered.f === f && chatRendered.n === f.chat.length) return;
+  chatRendered = { f, n: f.chat.length };
+  chatLog.textContent = '';
+  if (!f.chat.length) {
+    const empty = document.createElement('div');
+    empty.id = 'chatEmpty';
+    empty.textContent = 'No messages yet. They can open the chat on their PC with F7.';
+    chatLog.appendChild(empty);
+  }
+  f.chat.slice(-60).forEach((m) => {
+    const d = document.createElement('div');
+    d.className = 'cmsg ' + (m.from === 'me' ? 'mine' : 'theirs');
+    d.textContent = m.text; // textContent: friends can send anything
+    chatLog.appendChild(d);
+  });
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+let toastTimer = null;
+function showToast(f, text) {
+  chatToast.textContent = `${f.name}: ${text}`;
+  chatToast.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { chatToast.style.display = 'none'; }, 10000);
+}
 
 // Safety: let go of everything if the tab loses focus mid-hold (e.g. alt-tab),
 // so she doesn't keep walking.
