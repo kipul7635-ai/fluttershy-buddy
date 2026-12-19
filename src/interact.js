@@ -7,7 +7,7 @@
 //  - F8 off, F9 (pause sharing), the owner disconnecting, the app quitting,
 //    or the friend simply moving their real mouse all immediately let go of
 //    any held buttons and end mouse mode.
-//  - A held button is a lease: the console has to keep pinging, or it is
+//  - A held button or key is a lease: the console has to keep pinging, or it is
 //    released after LEASE_MS, so a dropped connection can't leave a mouse
 //    button stuck down.
 //
@@ -24,7 +24,9 @@ const RECENT_MS = 300;           // injected positions can lag a little behind; 
 const CLICK_MS = 40;             // time between button-down and button-up of a click
 const POINT_MS = 500;            // how long the point animation plays
 const TEXT_MAX = 200;
-const KEYS = new Set(['enter', 'backspace', 'tab']);
+const SIMPLE_KEYS = new Set(['enter', 'backspace', 'tab']);
+
+const { KEYS, MODIFIERS } = require('./input/keys');
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -42,6 +44,7 @@ class InteractionController {
     this.backend = null;
     this.held = { left: false, right: false };
     this.clicking = { left: false, right: false };
+    this.keys = new Set();   // keys currently held down (physical-keyboard capture)
     this.mouseMode = false;
     this.vec = { x: 0, y: 0 };
     this.lastCursorMsg = 0;
@@ -113,6 +116,7 @@ class InteractionController {
     this.allowed = false;
     this.held = { left: false, right: false };
     this.clicking = { left: false, right: false };
+    this.keys.clear();
     this.mouseMode = false;
     this.vec = { x: 0, y: 0 };
     this.reason = 'The input helper stopped: ' + why;
@@ -142,7 +146,9 @@ class InteractionController {
       case 'mouse-mode': this._setMouseMode(!!msg.on); break;
       case 'cursor': this._setCursor(msg.x, msg.y); break;
       case 'type': this._type(msg.text); break;
-      case 'key': if (KEYS.has(msg.key)) this.backend.key(msg.key); break;
+      case 'key': if (SIMPLE_KEYS.has(msg.key)) this.backend.key(msg.key); break;
+      case 'keytap': this._keyTap(msg.key, msg.mods); break;   // press + release, optionally with Ctrl/Alt/Shift/Win held
+      case 'keyev': this._keyEv(msg.key, !!msg.down); break;   // raw down/up from the console's physical keyboard
     }
   }
 
@@ -186,6 +192,35 @@ class InteractionController {
     if (clean) this.backend.type(clean);
   }
 
+  _validKey(code) {
+    return typeof code === 'string' && Object.prototype.hasOwnProperty.call(KEYS, code);
+  }
+
+  // One key press, with any modifiers held around it (Ctrl+C, Alt+Tab, ...).
+  // Down and up are sent back-to-back from here, so nothing can be left stuck.
+  _keyTap(code, mods) {
+    if (!this._validKey(code)) return;
+    const held = (Array.isArray(mods) ? mods : []).filter((m) => MODIFIERS.includes(m)).slice(0, 4);
+    for (const m of held) this.backend.keyEvent(m, true);
+    this.backend.keyEvent(code, true);
+    this.backend.keyEvent(code, false);
+    for (const m of held.reverse()) this.backend.keyEvent(m, false);
+  }
+
+  // Raw key state, for forwarding a real keyboard. Held keys are leased like
+  // held mouse buttons: the console must keep pinging or they're released.
+  _keyEv(code, down) {
+    if (!this._validKey(code)) return;
+    if (down) {
+      this.keys.add(code);
+      this.lastPing = this.now();
+      this.backend.keyEvent(code, true); // a repeated "down" acts as key repeat
+    } else if (this.keys.has(code)) {
+      this.keys.delete(code);
+      this.backend.keyEvent(code, false);
+    }
+  }
+
   _setMouseMode(on) {
     if (on === this.mouseMode) return;
     this.releaseButtons('mode-change'); // switching what the cursor follows: let go first
@@ -224,6 +259,11 @@ class InteractionController {
         changed = true;
       }
     }
+    for (const k of this.keys) {
+      if (this.backend) this.backend.keyEvent(k, false);
+      changed = true;
+    }
+    this.keys.clear();
     if (changed) { this._event = reason; this._notify(); }
     return changed;
   }
@@ -291,7 +331,7 @@ class InteractionController {
 
     if (this.o.isPaused()) { this.stopAll('paused'); return; }
 
-    const anyHeld = this.held.left || this.held.right;
+    const anyHeld = this.held.left || this.held.right || this.keys.size > 0;
     if (anyHeld && now - this.lastPing > LEASE_MS) { this.releaseButtons('lease'); return; }
 
     if (this.mouseMode) {
@@ -308,7 +348,7 @@ class InteractionController {
       return;
     }
 
-    if (anyHeld) {
+    if (this.held.left || this.held.right) {
       // While holding, the cursor stays just in front of her.
       const actual = this.o.screen.getCursor();
       if (this._tookOver(actual)) { this._takeover(); return; }

@@ -41,6 +41,9 @@
       pointer-events: none;
       user-select: none;
     }
+    /* She only appears on a friend's screen while the owner is "with" them
+       (connected AND that friend selected in the console). Badges stay visible. */
+    body.away #fluttershy, body.away .bubble { display: none; }
     @keyframes bubble-fade { from { opacity: 1; } to { opacity: 0; } }
 
     /* Debug panel: only shown/interactive while debug mode is on (F2) */
@@ -101,7 +104,7 @@
     #interact-badge.note { display: block; background: rgba(60, 60, 70, 0.9); }
   </style>
 </head>
-<body>
+<body class="away">
   <div id="stage">
     <img id="fluttershy" src="assets/idle.gif" alt="" />
     <div id="share-badge"></div>

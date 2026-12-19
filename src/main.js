@@ -1,4 +1,5 @@
-const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer, session } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, globalShortcut, desktopCapturer, session, Tray, Menu, Notification } = require('electron');
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const WebSocket = require('ws');
@@ -15,6 +16,8 @@ let config = null;
 let ownerOnline = false;      // is the owner's console connected right now?
 let liveActive = false;       // is a live WebRTC stream running right now?
 let sharingPaused = false;    // friend-side kill switch (F9) — blocks live AND ambient
+let ownerHere = false;        // the owner has THIS friend selected in the console (she's "with" them)
+let lastPresence = null;
 let interaction = null;       // remote clicking/typing/mouse control; OFF until the friend presses F8
 let ambientIntervalMs = 30 * 1000; // owner can change this (10s–10min), see 'ambient-config'
 
@@ -83,7 +86,7 @@ const HOVER_POLL_MS = 40;
 
 function startHoverPolling() {
   setInterval(() => {
-    if (isDragging || !win || !spriteBounds) return;
+    if (isDragging || !win || !spriteBounds || !spriteBounds.width) return;
     const cursor = screen.getCursorScreenPoint();
     const winBounds = win.getBounds();
     const left = winBounds.x + spriteBounds.left;
@@ -120,6 +123,7 @@ ipcMain.on('set-interactive', (_event, interactive) => {
 // She is controlled from the web console only; there are no movement keys on
 // the PC anymore. These are the only global shortcuts left:
 //   F2  debug panel (sprite scale/offset tuning)
+//   F7  open/close the chat window at the cursor
 //   F8  allow/stop remote interaction (clicks, typing, mouse control) — off at every launch
 //   F9  pause/resume all screen sharing (friend-side privacy switch)
 //   F10 change the friend code
@@ -127,6 +131,7 @@ function registerDevControls() {
   globalShortcut.register('F2', () => send('input', { type: 'toggleDebug' }));
   // Friend-side privacy switch: instantly stops any live stream and holds
   // back ambient snapshots until pressed again. Will move to the tray menu.
+  globalShortcut.register(CHAT_KEY, toggleChat);
   globalShortcut.register('F8', () => { if (interaction) interaction.toggleAllowed(); });
   globalShortcut.register('F9', toggleSharingPaused);
   globalShortcut.register('F10', () => openSetupWindow()); // change friend code
@@ -134,6 +139,7 @@ function registerDevControls() {
 
 function toggleSharingPaused() {
   sharingPaused = !sharingPaused;
+  refreshTray();
   if (sharingPaused) {
     send('signal', { type: 'watch-stop' });
     if (interaction) interaction.stopAll('paused'); // let go of any held buttons / mouse mode
@@ -141,6 +147,104 @@ function toggleSharingPaused() {
   send('signal', { type: 'share-paused', paused: sharingPaused });
   sendToOwner({ type: 'privacy', paused: sharingPaused });
 }
+
+// --- Presence ----------------------------------------------------------------
+// She only shows up on a friend's screen while the owner is connected AND has
+// that friend selected in the console. (The badges stay visible regardless,
+// so sharing/interaction are never invisible.)
+let lastChatOnline = null;
+function updatePresence() {
+  if (ownerOnline !== lastChatOnline) { lastChatOnline = ownerOnline; notifyChatStatus(); }
+  const here = ownerOnline && ownerHere;
+  if (here === lastPresence) return;
+  lastPresence = here;
+  send('input', { type: 'presence', here });
+  if (!here) {
+    if (win) win.setIgnoreMouseEvents(true, { forward: true }); // nothing to grab anymore
+    lastHover = false;
+    if (interaction) interaction.stopAll('away'); // never keep a button/key held for someone who left
+  }
+}
+
+// --- Chat --------------------------------------------------------------------
+// F7 opens a small chat window at the friend's cursor (their messages on the
+// right, the owner's on the left, input focused). Clicking anywhere else
+// hides it; F7 brings it back. History lives in memory for this run.
+const CHAT_KEY = 'F7';
+const CHAT_W = 320;
+const CHAT_H = 380;
+const CHAT_MAX = 100;
+let chatWin = null;
+const chatHistory = []; // { from: 'me' (the friend) | 'owner', text, t }
+
+function addChat(from, text) {
+  const item = { from, text: String(text).slice(0, 300), t: Date.now() };
+  chatHistory.push(item);
+  if (chatHistory.length > CHAT_MAX) chatHistory.shift();
+  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send('chat-add', item);
+  return item;
+}
+
+function notifyChatStatus() {
+  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send('chat-status', { connected: ownerOnline });
+}
+
+function createChatWindow() {
+  chatWin = new BrowserWindow({
+    width: CHAT_W,
+    height: CHAT_H,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: '#1d1d24',
+    webPreferences: {
+      preload: path.join(__dirname, 'chat-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  chatWin.setMenu(null);
+  chatWin.setAlwaysOnTop(true, 'screen-saver');
+  chatWin.loadFile(path.join(__dirname, 'chat.html'));
+  // Clicking off hides it.
+  chatWin.on('blur', () => { if (chatWin && chatWin.isVisible()) chatWin.hide(); });
+  chatWin.on('closed', () => { chatWin = null; });
+}
+
+function toggleChat() {
+  if (!chatWin || chatWin.isDestroyed()) createChatWindow();
+  if (chatWin.isVisible()) { chatWin.hide(); return; }
+
+  // Open with its corner at the cursor, nudged to stay fully on that display.
+  const p = screen.getCursorScreenPoint();
+  const area = screen.getDisplayNearestPoint(p).workArea;
+  const x = Math.min(Math.max(p.x, area.x), area.x + area.width - CHAT_W);
+  const y = Math.min(Math.max(p.y, area.y), area.y + area.height - CHAT_H);
+  chatWin.setBounds({ x: Math.round(x), y: Math.round(y), width: CHAT_W, height: CHAT_H });
+  chatWin.webContents.send('chat-open', { history: chatHistory, connected: ownerOnline });
+  chatWin.show();
+  chatWin.focus();
+  // Some systems grant focus a moment late; ask again so the text field is ready.
+  setTimeout(() => { if (chatWin && chatWin.isVisible() && !chatWin.isFocused()) chatWin.focus(); }, 150);
+}
+
+ipcMain.on('chat-send', (_event, text) => {
+  if (typeof text !== 'string' || !text.trim()) return;
+  const clean = text.trim().slice(0, 300);
+  if (!ownerOnline) {
+    if (chatWin) chatWin.webContents.send('chat-error', 'Nobody is connected right now.');
+    return;
+  }
+  const item = addChat('me', clean);
+  sendToOwner({ type: 'chat', text: item.text, t: item.t });
+});
+
+ipcMain.on('chat-hide', () => { if (chatWin) chatWin.hide(); });
 
 // --- Web console connection ---------------------------------------------
 // Connects to the Cloudflare Worker as the "friend" role. Incoming commands
@@ -275,6 +379,8 @@ ipcMain.on('live-state', (_event, info) => {
 
 function onOwnerPresent() {
   ownerOnline = true;
+  updatePresence();
+  sendToOwner({ type: 'chat-history', items: chatHistory });
   sendToOwner({ type: 'privacy', paused: sharingPaused });
   if (lastState) sendToOwner({ type: 'state', ...lastState });
   if (interaction) sendToOwner({ type: 'interaction', ...interaction.status() });
@@ -283,6 +389,8 @@ function onOwnerPresent() {
 
 function onOwnerGone() {
   ownerOnline = false;
+  ownerHere = false;
+  updatePresence();
   send('signal', { type: 'watch-stop' }); // never leave capture running for nobody
   if (interaction) interaction.stopAll('owner-left'); // ...or a mouse button held for nobody
 }
@@ -298,6 +406,8 @@ function stopWorkerConnection() {
   reconnectTimer = null;
   if (socket) { try { socket.close(); } catch (e) {} socket = null; }
   ownerOnline = false;
+  ownerHere = false;
+  updatePresence();
   send('signal', { type: 'watch-stop' });
   if (interaction) interaction.stopAll('disconnected');
 }
@@ -323,6 +433,8 @@ function connectToWorker() {
     if (!live()) return;
     socket = null;
     ownerOnline = false;
+    ownerHere = false;
+    updatePresence();
     send('signal', { type: 'watch-stop' }); // relay gone -> nobody can see the stream anyway
     if (interaction) interaction.stopAll('disconnected');
     if (rejected || reconnectTimer) return;
@@ -357,6 +469,7 @@ function connectToWorker() {
 
     // Anything else was sent by the owner, so they're clearly here.
     ownerOnline = true;
+    updatePresence();
 
     switch (msg.type) {
       // Pass recognized command shapes straight through to the renderer —
@@ -377,12 +490,25 @@ function connectToWorker() {
       case 'cursor':
       case 'type':
       case 'key':
+      case 'keytap':   // one key press, optionally with modifiers held
+      case 'keyev':    // raw key down/up from the console's physical keyboard
         if (interaction) interaction.handle(msg);
         break;
 
-      // Text for the bubble above her. Only plain strings get through.
+      // The owner is (or is no longer) "with" this friend: she shows up / vanishes.
+      case 'here':
+        ownerHere = !!msg.on;
+        updatePresence();
+        break;
+
+      // Text for the bubble above her, also added to the chat history.
+      // Only plain strings get through.
       case 'say':
-        if (typeof msg.text === 'string') send('input', { type: 'say', text: msg.text.slice(0, 300) });
+        if (typeof msg.text === 'string' && msg.text.trim()) {
+          const text = msg.text.trim().slice(0, 300);
+          send('input', { type: 'say', text });
+          addChat('owner', text);
+        }
         break;
 
       // Owner wants to watch this friend's screen live.
@@ -536,6 +662,103 @@ function scheduleAmbient() {
   }, ambientIntervalMs);
 }
 
+// --- Tray icon, start-with-system, single instance -----------------------
+// The app has no window of its own once it's running in the background, so
+// the tray icon is its only visible home: chat, the F8/F9 switches, changing
+// the friend code, the start-with-system toggle, and Quit.
+let tray = null;
+
+function prefsPath() {
+  return path.join(app.getPath('userData'), 'prefs.json');
+}
+function loadPrefs() {
+  try { return JSON.parse(fs.readFileSync(prefsPath(), 'utf8')); } catch (e) { return {}; }
+}
+function savePrefs(prefs) {
+  try {
+    fs.mkdirSync(path.dirname(prefsPath()), { recursive: true });
+    fs.writeFileSync(prefsPath(), JSON.stringify(prefs));
+  } catch (e) { console.warn('Could not save preferences:', e.message); }
+}
+
+// Windows/macOS have a built-in login-item API; on Linux it's an autostart
+// .desktop file in ~/.config/autostart.
+function linuxAutostartFile() {
+  return path.join(os.homedir(), '.config', 'autostart', 'fluttershy-buddy.desktop');
+}
+function getAutoStart() {
+  if (process.platform === 'win32' || process.platform === 'darwin') return !!app.getLoginItemSettings().openAtLogin;
+  if (process.platform === 'linux') return fs.existsSync(linuxAutostartFile());
+  return false;
+}
+function setAutoStart(on) {
+  try {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      app.setLoginItemSettings({ openAtLogin: !!on });
+    } else if (process.platform === 'linux') {
+      const file = linuxAutostartFile();
+      if (on) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const exe = process.env.APPIMAGE || process.execPath; // the AppImage itself, not its temp mount
+        fs.writeFileSync(file,
+          '[Desktop Entry]\nType=Application\nName=Fluttershy Buddy\n' +
+          `Exec="${exe}"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n`);
+      } else if (fs.existsSync(file)) {
+        fs.unlinkSync(file);
+      }
+    }
+  } catch (e) {
+    console.warn('Could not change start-with-system:', e.message);
+  }
+  refreshTray();
+}
+
+// First run of an installed build: start with the system by default. After
+// that the friend's choice (tray checkbox) is never overridden.
+function applyFirstRunAutoStart() {
+  const prefs = loadPrefs();
+  if (prefs.autostartDecided) return;
+  setAutoStart(true);
+  savePrefs({ ...prefs, autostartDecided: true });
+}
+
+function createTray() {
+  try {
+    tray = new Tray(path.join(__dirname, 'assets', 'tray.png')); // tray@2x.png is picked up automatically on HiDPI
+  } catch (e) {
+    console.warn('Could not create the tray icon:', e.message);
+    return;
+  }
+  tray.setToolTip('Fluttershy Buddy');
+  tray.on('click', () => toggleChat());
+  refreshTray();
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const st = interaction ? interaction.status() : { allowed: false };
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Fluttershy Buddy', enabled: false },
+    { type: 'separator' },
+    { label: 'Open chat (F7)', click: () => toggleChat() },
+    { label: 'Allow remote interaction (F8)', type: 'checkbox', checked: !!st.allowed, click: () => { if (interaction) interaction.toggleAllowed(); } },
+    { label: 'Pause screen sharing (F9)', type: 'checkbox', checked: sharingPaused, click: () => toggleSharingPaused() },
+    { label: 'Change friend code (F10)', click: () => openSetupWindow() },
+    { type: 'separator' },
+    { label: process.platform === 'win32' ? 'Start with Windows' : 'Start with my computer', type: 'checkbox', checked: getAutoStart(), click: (item) => setAutoStart(item.checked) },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+
+// Only one copy may run: two would fight over the shortcuts and the relay
+// connection (e.g. auto-start plus a manual launch).
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+app.on('second-instance', () => {
+  try {
+    new Notification({ title: 'Fluttershy Buddy', body: 'Already running. Find her icon in the system tray.' }).show();
+  } catch (e) {}
+});
+
 // The spot just in front of her in screen (DIP) coordinates, as reported by
 // the overlay (renderer.js, frontPoint).
 function frontScreenPoint() {
@@ -563,6 +786,7 @@ function createInteraction() {
     notify: (status) => {
       sendToOwner({ type: 'interaction', ...status });
       send('input', { type: 'interaction-state', ...status }); // the friend's on-screen badge
+      refreshTray();
     },
     isPaused: () => sharingPaused,
   });
@@ -571,9 +795,13 @@ function createInteraction() {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) { app.quit(); return; }
   createOverlay();
   installDisplayMediaHandler();
   createInteraction();
+  createChatWindow();
+  createTray();
+  if (app.isPackaged) applyFirstRunAutoStart();
   registerDevControls();
   startHoverPolling();
   scheduleAmbient();

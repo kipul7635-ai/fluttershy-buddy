@@ -561,6 +561,10 @@ window.buddyBridge.onInput((payload) => {
     case 'point':
       fsm.point(payload.ms);
       break;
+    case 'presence':
+      document.body.classList.toggle('away', !payload.here);
+      reportBounds(); // her hover area disappears/reappears with her
+      break;
     case 'interaction-state':
       updateInteractBadge(payload);
       break;
