@@ -1,7 +1,8 @@
 // Input-injection backends. Each one is a small helper process that reads the
 // same one-command-per-line protocol on stdin:
 //
-//   m X Y | b l|r d|u | t BASE64 | k enter|backspace|tab | q
+//   m X Y | b l|r d|u | t BASE64 | k enter|backspace|tab | K <key> d|u | q
+//   (K = raw key down/up: Windows gets "vk d|u ext", X11 gets "keysym d|u")
 //
 //  - Windows: a hidden PowerShell that P/Invokes user32 (no build tools or
 //    native npm modules needed).
@@ -13,6 +14,7 @@
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { KEYS } = require('./keys');
 
 const WIN_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,7 @@ public static class Inp {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
   [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -61,6 +64,14 @@ while ($true) {
         [Inp]::keybd_event($code, 0, 0, [UIntPtr]::Zero)
         [Inp]::keybd_event($code, 0, 2, [UIntPtr]::Zero)
       }
+      'K' {
+        $vkc = [int]$p[1]
+        $kf = 0
+        if ($p[2] -eq 'u') { $kf = 2 }
+        if ($p[3] -eq '1') { $kf = $kf -bor 1 }
+        $scan = [Inp]::MapVirtualKey([uint32]$vkc, 0)
+        [Inp]::keybd_event([byte]$vkc, [byte]$scan, [uint32]$kf, [UIntPtr]::Zero)
+      }
       'q' { exit }
     }
   } catch { [Console]::Error.WriteLine($_.Exception.Message) }
@@ -68,7 +79,8 @@ while ($true) {
 `;
 
 class HelperBackend {
-  constructor(command, args, env) {
+  constructor(command, args, env, platform) {
+    this.platform = platform;
     this.command = command;
     this.args = args;
     this.env = env;
@@ -136,16 +148,24 @@ class HelperBackend {
   button(name, down) { this._send(`b ${name === 'left' ? 'l' : 'r'} ${down ? 'd' : 'u'}`); }
   type(text) { this._send('t ' + Buffer.from(String(text), 'utf8').toString('base64')); }
   key(name) { this._send('k ' + name); }
+
+  // Raw key down/up by DOM key code (see keys.js). Unknown codes are dropped.
+  keyEvent(code, down) {
+    const k = Object.prototype.hasOwnProperty.call(KEYS, code) ? KEYS[code] : null;
+    if (!k) return;
+    if (this.platform === 'win32') this._send(`K ${k.vk} ${down ? 'd' : 'u'} ${k.ext ? 1 : 0}`);
+    else this._send(`K ${k.ks} ${down ? 'd' : 'u'}`);
+  }
 }
 
 function createBackend(platform = process.platform, env = process.env) {
   if (platform === 'win32') {
     const encoded = Buffer.from(WIN_SCRIPT, 'utf16le').toString('base64');
     return new HelperBackend('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], env);
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], env, 'win32');
   }
   const script = fs.readFileSync(path.join(__dirname, 'x11_helper.py'), 'utf8');
-  return new HelperBackend('python3', ['-u', '-c', script], env);
+  return new HelperBackend('python3', ['-u', '-c', script], env, 'linux');
 }
 
 // Can this machine do remote input at all? (Checked at startup, so the

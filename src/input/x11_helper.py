@@ -5,6 +5,7 @@
 #   b l|r d|u        left/right mouse button down/up
 #   t BASE64         type UTF-8 text (any character, via keysym lookup / remap)
 #   k enter|backspace|tab
+#   K KEYSYM d|u     raw key press/release by X keysym number (decimal)
 #   q                quit
 #
 # Needs only python3 and libX11/libXtst (both present on a normal desktop
@@ -154,6 +155,11 @@ for line in sys.stdin:
                     press(kc, True)
                     press(kc, False)
                     x11.XFlush(d)
+        elif cmd == 'K':
+            kc = x11.XKeysymToKeycode(d, int(p[1]))
+            if kc:
+                press(kc, p[2] == 'd')
+                x11.XFlush(d)
         elif cmd == 'q':
             break
     except Exception as ex:  # never die because of one bad line
