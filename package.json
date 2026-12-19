@@ -1,15 +1,64 @@
 {
   "name": "fluttershy-buddy",
   "version": "0.1.0",
-  "description": "Desktop buddy client - overlay prototype",
+  "description": "Fluttershy Buddy: a desktop buddy you share with a friend",
   "main": "src/main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
   },
   "dependencies": {
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "productName": "Fluttershy Buddy",
+  "author": {
+    "name": "Fluttershy Buddy",
+    "email": "noreply@example.com"
+  },
+  "build": {
+    "appId": "com.fluttershybuddy.app",
+    "productName": "Fluttershy Buddy",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "FluttershyBuddy-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "build/icon.png",
+      "maintainer": "Fluttershy Buddy <noreply@example.com>",
+      "artifactName": "FluttershyBuddy-${version}.${ext}"
+    }
   }
 }
